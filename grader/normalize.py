@@ -66,18 +66,40 @@ SHUTDOWN_PATCH = ("\n  /* Added by grader: power-off for modern QEMU (ACPI + isa
 
 
 def _patch_shutdown(dest: Path) -> bool:
-    """Original Stanford shutdown.c only uses the Bochs 0x8900 port, which modern QEMU ignores,
-    so every test would hang until its timeout. Insert the PKU/JHU power-off writes."""
+    """Make the kernel power off under the grader's QEMU, whatever the student's shutdown.c does.
+
+    Original Stanford shutdown.c only uses the Bochs 0x8900 port, and some students rewrote
+    shutdown_power_off() for their own setup (e.g. port 0xf4), which the grader's QEMU ignores,
+    so every test would hang until its timeout. Power-off is not part of the assignment, so the
+    PKU/JHU power-off writes are always inserted into the real (uncommented) function, after the
+    console is flushed. If the student's own code already exits QEMU, these are harmless.
+    """
     f = dest / "devices" / "shutdown.c"
     if not f.exists():
         return False
     text = f.read_text(errors="replace")
-    if "0x501" in text:
+    if "Added by grader: power-off" in text:
         return False
-    m = re.search(r"shutdown_power_off\s*\(void\)\s*\{.*?serial_flush\s*\(\s*\)\s*;", text, re.S)
-    if not m:
-        raise RuntimeError(f"{f}: cannot find serial_flush() in shutdown_power_off to patch")
-    f.write_text(text[: m.end()] + SHUTDOWN_PATCH + text[m.end():])
+    # Definition at column 0 (GNU style), so commented-out copies ("// shutdown_power_off") don't match.
+    head = re.search(r"(?m)^(?:void\s+)?shutdown_power_off\s*\(\s*void\s*\)\s*\{", text)
+    if not head:
+        raise RuntimeError(f"{f}: cannot find shutdown_power_off() definition to patch")
+    # End of the function body: first line that is a lone "}" at column 0 after the header.
+    end = re.search(r"(?m)^\}", text[head.end():])
+    body_end = head.end() + (end.start() if end else len(text) - head.end())
+    body = text[head.end():body_end]
+    anchor = None
+    for pat in (r"serial_flush\s*\(\s*\)\s*;", r"printf\s*\(\s*\"Powering off[^;]*;"):
+        for m in re.finditer(pat, body):
+            line_start = body.rfind("\n", 0, m.start()) + 1
+            if "//" not in body[line_start:m.start()]:
+                anchor = head.end() + m.end()
+                break
+        if anchor:
+            break
+    if anchor is None:
+        anchor = head.end()  # no flush/printf found: patch at the top of the body
+    f.write_text(text[:anchor] + SHUTDOWN_PATCH + text[anchor:])
     return True
 
 
