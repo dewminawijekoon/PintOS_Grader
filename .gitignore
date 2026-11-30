@@ -1,0 +1,22 @@
+# Student data - NEVER commit
+submissions/
+results/
+work/
+*.zip
+*.tar.gz
+*.tar.bz2
+*.rar
+overrides.json
+# Internal planning notes with per-student findings
+PLAN.md
+
+# Fetched by setup.sh
+baselines/
+tools/
+corpus/
+.image
+
+# Python
+.venv/
+__pycache__/
+*.pyc

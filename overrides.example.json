@@ -1,0 +1,4 @@
+{
+  "<student_id>": {"tree": "submissions/extracted/<student_id>/<path-to>/src", "variant": "pku"},
+  "<another_id>": {"variant": "jhu"}
+}
