@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from grader import scoring
-from grader.common import ROOT, WORK, add_flag, load_meta, save_json, student_dir
+from grader.common import ROOT, WORK, add_flag, force_rmtree, load_meta, save_json, student_dir
 
 DEFAULT_IMAGE = "pkuflyingpig/pintos:latest"
 TOOLCHAIN_PATH = "/home/PKUOS/toolchain/x86_64/bin"
@@ -131,7 +131,7 @@ def grade_student(sid: str, runs: int = 3, run_timeout: int = 2400, cpus: float 
         add_flag(meta, "run_timeout")
     save_json(sdir / "meta.json", meta)
     if not keep_work:
-        shutil.rmtree(WORK / sid, ignore_errors=True)
+        force_rmtree(WORK / sid)
     return result
 
 

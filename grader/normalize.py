@@ -13,8 +13,8 @@ import shutil
 import stat
 from pathlib import Path
 
-from grader.common import (ROOT, WORK, add_flag, base_src, canonical_src, file_hash, is_text, iter_files,
-                           load_meta, save_json, student_dir)
+from grader.common import (ROOT, WORK, add_flag, base_src, canonical_src, file_hash, force_rmtree, is_text,
+                           iter_files, load_meta, save_json, student_dir)
 
 HARNESS_DIRS = ("tests", "utils")
 HARNESS_FILES = ("Make.config", "Makefile", "Makefile.build", "Makefile.kernel", "Makefile.userprog",
@@ -107,7 +107,7 @@ def normalize(sid: str) -> dict:
     tree = ROOT / meta["tree"]
     variant = meta["variant"]
     dest = WORK / sid / "src"
-    shutil.rmtree(WORK / sid, ignore_errors=True)
+    force_rmtree(WORK / sid)
     dest.mkdir(parents=True)
 
     if meta.get("tree_status") == "partial_overlay":

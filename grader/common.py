@@ -104,6 +104,22 @@ def overrides() -> dict:
     return load_json(OVERRIDES, {}) or {}
 
 
+def force_rmtree(path: Path) -> None:
+    """Remove a work dir even if a killed container left root-owned files in it."""
+    import shutil
+    import subprocess
+    path = Path(path)
+    shutil.rmtree(path, ignore_errors=True)
+    if not path.exists():
+        return
+    image = (ROOT / ".image").read_text().strip() if (ROOT / ".image").exists() else "pkuflyingpig/pintos:latest"
+    parent = path.resolve().parent
+    subprocess.run(["docker", "run", "--rm", "--network", "none", "-v", f"{parent}:/p", image,
+                    "rm", "-rf", f"/p/{path.name}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+    if path.exists():
+        raise RuntimeError(f"could not remove {path}")
+
+
 def iter_files(root: Path, skip_dirs=(".git", "build", "__MACOSX")):
     for dp, dns, fns in os.walk(root):
         dns[:] = [d for d in dns if d not in skip_dirs]
