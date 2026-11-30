@@ -61,6 +61,26 @@ def _added_sources(student_mb: Path, canonical_mb: Path, tree: Path) -> list[str
     return out
 
 
+SHUTDOWN_PATCH = ("\n  /* Added by grader: power-off for modern QEMU (ACPI + isa-debug-exit),\n"
+                  "     as in the PKU/JHU trees. */\n  outw (0xB004, 0x2000);\n  outb (0x501, 0x31);\n")
+
+
+def _patch_shutdown(dest: Path) -> bool:
+    """Original Stanford shutdown.c only uses the Bochs 0x8900 port, which modern QEMU ignores,
+    so every test would hang until its timeout. Insert the PKU/JHU power-off writes."""
+    f = dest / "devices" / "shutdown.c"
+    if not f.exists():
+        return False
+    text = f.read_text(errors="replace")
+    if "0x501" in text:
+        return False
+    m = re.search(r"shutdown_power_off\s*\(void\)\s*\{.*?serial_flush\s*\(\s*\)\s*;", text, re.S)
+    if not m:
+        raise RuntimeError(f"{f}: cannot find serial_flush() in shutdown_power_off to patch")
+    f.write_text(text[: m.end()] + SHUTDOWN_PATCH + text[m.end():])
+    return True
+
+
 def _modified_vs_baseline(student_tree: Path, variant: str) -> tuple[list[str], list[str]]:
     """Harness files the student changed relative to their own baseline (CRLF-insensitive)."""
     base = base_src(variant)
@@ -119,9 +139,10 @@ def normalize(sid: str) -> dict:
         if p.is_file() and (p.suffix in ("", ".pl") or p.name.startswith("pintos")):
             p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     (dest / "tests" / "make-grade").chmod(0o755)
+    shutdown_patched = _patch_shutdown(dest)
 
     meta.update(crlf_files_fixed=crlf, harness_modified=harness_mod, tests_modified=tests_mod,
-                merged_sources=added, normalized=True)
+                merged_sources=added, shutdown_patched=shutdown_patched, normalized=True)
     if crlf:
         add_flag(meta, "crlf")
     if tests_mod:
