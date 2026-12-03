@@ -147,6 +147,70 @@ function onlyGroup(on){{for(const r of document.querySelectorAll('#t tbody tr'))
     (RESULTS / "review.html").write_text(page)
 
 
+def write_marks(rows: list[dict], test_weight: float | None, doc_max: float | None) -> None:
+    """Clean marks sheet: lab (tests) and design doc side by side, no review data."""
+    marks = _doc_marks()
+    hdr = (["student_id", "name"] + [f"lab_{k}" for k in SET_KEYS] + ["lab_total"]
+           + [f"doc_{q}" for q in QIDS] + ["doc_total"] + (["final"] if test_weight is not None else []))
+    out = []
+    for r in sorted(rows, key=lambda r: r["student_id"]):
+        mk = marks.get(r["student_id"], {})
+        rec = {"student_id": r["student_id"], "name": r["name"],
+               **{f"lab_{k}": r.get(k, "") for k in SET_KEYS}, "lab_total": r["test_total"],
+               **{f"doc_{q}": mk.get(q, "") for q in QIDS}, "doc_total": r["designdoc_mark"]}
+        if test_weight is not None:
+            rec["final"] = r["final"]
+        out.append(rec)
+    with open(RESULTS / "marks.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=hdr)
+        w.writeheader()
+        w.writerows(out)
+
+    def fmt(v):
+        n = _num(v)
+        return "" if n is None else (f"{n:.1f}".rstrip("0").rstrip(".") if n != int(n) else str(int(n)))
+
+    sub = ("<th colspan=2></th>"
+           f"<th colspan={len(SET_KEYS) + 1} class='lab'>Lab (tests, /100)</th>"
+           f"<th colspan={len(QIDS) + 1} class='doc'>Design doc (0-2 each, /{int(doc_max or 30)})</th>"
+           + (f"<th class='fin'>Final ({test_weight:g}% lab)</th>" if test_weight is not None else ""))
+    labels = {"functionality": "Func 35%", "robustness": "Robust 25%", "no_vm": "no-vm 10%", "filesys_base": "FS 30%"}
+    head = "".join(f"<th onclick='sortBy({i})'>{labels.get(h[4:], h.replace('doc_', '').replace('_', ' '))}</th>"
+                   for i, h in enumerate(hdr))
+    body = []
+    for rec in out:
+        tds = []
+        for h in hdr:
+            cls = "lab" if h.startswith("lab_") else "doc" if h.startswith("doc_") else "fin" if h == "final" else ""
+            v = rec[h] if h in ("student_id", "name") else fmt(rec[h])
+            b = " tot" if h in ("lab_total", "doc_total", "final") else ""
+            tds.append(f"<td class='{cls}{b}'>{html.escape(str(v))}</td>")
+        body.append(f"<tr>{''.join(tds)}</tr>")
+    lab = [_num(r["lab_total"]) for r in out if _num(r["lab_total"]) is not None]
+    doc = [_num(r["doc_total"]) for r in out if _num(r["doc_total"]) is not None]
+    med = lambda xs: sorted(xs)[len(xs) // 2] if xs else ""
+    page = f"""<!doctype html><html><head><meta charset='utf-8'><title>PintOS Lab 2 marks</title>
+<style>body{{font:13px system-ui,sans-serif;margin:0 16px;background:#fff;color:#111}}table{{border-collapse:collapse}}
+th,td{{border-bottom:1px solid #ddd;padding:3px 6px;text-align:right}}td:nth-child(2),th:nth-child(2){{text-align:left}}
+th{{cursor:pointer;position:sticky;top:0;background:#eee;font-weight:600}}thead tr:first-child th{{top:0}}
+.lab{{background:#eef4ff}}.doc{{background:#f3fbef}}.fin{{background:#fff6e5}}.tot{{font-weight:700}}
+input{{margin:8px 0;padding:4px;width:260px}}
+@media (prefers-color-scheme: dark){{body{{background:#161616;color:#ddd}}th{{background:#262626}}th,td{{border-color:#333}}
+.lab{{background:#1a2333}}.doc{{background:#1c2a1c}}.fin{{background:#33291a}}}}</style></head><body>
+<h1>PintOS Lab 2 marks ({len(out)} students)</h1>
+<p>Lab median {med(lab)} / 100 &nbsp;·&nbsp; Design doc median {med(doc)} / {int(doc_max or 30)}
+{'' if test_weight is not None else ' &nbsp;·&nbsp; final column appears with <code>report --test-weight W --doc-max 30</code>'}</p>
+<input placeholder='filter...' oninput='filt(this.value)'>
+<table id='t'><thead><tr>{sub}</tr><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>
+<script>
+function sortBy(i){{const tb=document.querySelector('#t tbody');const rs=[...tb.rows];const d=tb.dataset.s==i?-1:1;tb.dataset.s=d==1?i:'';
+rs.sort((a,b)=>{{const x=a.cells[i].innerText,y=b.cells[i].innerText;const nx=parseFloat(x),ny=parseFloat(y);
+return (isNaN(nx)||isNaN(ny)?x.localeCompare(y):nx-ny)*d}});rs.forEach(r=>tb.appendChild(r))}}
+function filt(q){{q=q.toLowerCase();for(const r of document.querySelectorAll('#t tbody tr'))r.hidden=!r.innerText.toLowerCase().includes(q)}}
+</script></body></html>"""
+    (RESULTS / "marks.html").write_text(page)
+
+
 def run(sids: list[str], test_weight: float | None = None, doc_max: float | None = None) -> None:
     rows = build_rows(sids, test_weight, doc_max)
     RESULTS.mkdir(parents=True, exist_ok=True)
@@ -155,5 +219,6 @@ def run(sids: list[str], test_weight: float | None = None, doc_max: float | None
         w.writeheader()
         w.writerows(rows)
     write_html(rows)
+    write_marks(rows, test_weight, doc_max)
     flagged = sum(1 for r in rows if r["review_flags"])
     print(f"report: {len(rows)} students, {flagged} flagged -> {RESULTS / 'results.csv'}, {RESULTS / 'review.html'}")
