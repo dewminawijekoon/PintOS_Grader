@@ -57,6 +57,29 @@ def _wrap(text: str, width: int = 300) -> str:
     return "\n".join(out)
 
 
+EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(\.[\w-]+)+")
+HEADER_RE = re.compile(r"(?im)^.*\b(student|name|names|e-?mail|registration|reg\.? ?no|index|author)s?\b\s*[:=].*$")
+
+
+def _scrub(text: str, names: list[str]) -> str:
+    """Remove personal data before text goes to the marker: emails, name/ID header lines,
+    every student's name tokens (and IDs), so only answer content remains."""
+    text = EMAIL_RE.sub("[email]", text)
+    text = HEADER_RE.sub("[header line removed]", text)
+    for tok in names:
+        text = re.sub(r"(?i)\b" + re.escape(tok) + r"\b", "[name]", text)
+    return re.sub(r"\b\d{6}[A-Za-z]\b", "[id]", text)
+
+
+def _name_tokens(sids: list[str]) -> list[str]:
+    toks = set()
+    for sid in sids:
+        for t in re.split(r"[\s.,]+", load_meta(sid).get("name", "")):
+            if len(t) >= 3 and t.lower() not in {"the", "and", "mohamed", "mohammed"}:
+                toks.add(t)
+    return sorted(toks, key=len, reverse=True)
+
+
 def _doc(sid: str) -> dict:
     return load_json(student_dir(sid) / "designdoc.json", {}) or {}
 
@@ -86,6 +109,10 @@ def export(sids: list[str]) -> None:
     BATCHES.mkdir(parents=True)
     OUT.mkdir(parents=True, exist_ok=True)
     docs = {sid: _doc(sid) for sid in sids}
+    names = _name_tokens(sids)
+    for d in docs.values():
+        if d.get("answers"):
+            d["answers"] = {q: _scrub(a, names) for q, a in d["answers"].items()}
     auto: dict[str, dict[str, str]] = defaultdict(dict)   # sid -> Q -> reason for automatic 0
     items: dict[str, dict] = {}
     files: dict[str, list[str]] = {}
