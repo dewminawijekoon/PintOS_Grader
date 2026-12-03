@@ -1,6 +1,7 @@
 # Student data - NEVER commit
 submissions/
 results/
+export/
 work/
 *.zip
 *.tar.gz

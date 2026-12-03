@@ -42,7 +42,7 @@ def build_rows(sids: list[str], test_weight: float | None, doc_max: float | None
             parts = [_num(mk.get(q)) for q in QIDS]
             doc_total = sum(p for p in parts if p is not None) if any(p is not None for p in parts) else None
         row = {
-            "student_id": sid, "name": m.get("name", ""), "variant": m.get("variant") or "",
+            "student_id": sid, "name": m.get("name", ""), "group": m.get("group", ""), "variant": m.get("variant") or "",
             "tree_status": m.get("tree_status", ""), "build_ok": r.get("build_ok", ""),
             "status": r.get("status", "NOT_GRADED"), "runs": r.get("runs", ""),
             **{k: sets.get(k, {}).get("pct", "") for k in SET_KEYS},
@@ -67,9 +67,44 @@ def build_rows(sids: list[str], test_weight: float | None, doc_max: float | None
     return rows
 
 
+def _why_html(sid: str) -> str:
+    why = load_meta(sid).get("ai_why") or []
+    if not why:
+        return ""
+    parts = []
+    for w in why:
+        ev = "".join(f"<li><code>{html.escape(str(e))}</code></li>" for e in w.get("evidence", []))
+        parts.append(f"<div><b>{html.escape(w['signal'])}</b><br><span class='m'>{html.escape(w.get('detail', ''))}</span>"
+                     f"{f'<ul>{ev}</ul>' if ev else ''}</div>")
+    return ("<details class='why'><summary>why</summary>" + "".join(parts)
+            + "<p class='m'>Signals for a human reviewer, not proof of AI use.</p></details>")
+
+
+def _groups_html(rows: list[dict]) -> str:
+    groups = load_json(RESULTS / "groups.json", []) or []
+    if not groups:
+        return ""
+    by_sid = {r["student_id"]: r for r in rows}
+    cards = []
+    for g in groups:
+        mem = "".join(f"<li><b>{m}</b> {html.escape(str(by_sid.get(m, {}).get('name', '')))} "
+                      f"<span class='m'>tests {by_sid.get(m, {}).get('test_total', '')}"
+                      f"{', doc ' + str(by_sid[m]['designdoc_mark']) if by_sid.get(m, {}).get('designdoc_mark') != '' and m in by_sid else ''}"
+                      f"</span></li>" for m in g["members"])
+        ev = "".join(f"<li>{html.escape(e)}</li>" for e in g["evidence"][:30])
+        more = f"<li class='m'>... {len(g['evidence']) - 30} more</li>" if len(g["evidence"]) > 30 else ""
+        cards.append(f"<div class='gcard' id='{g['id']}'><h3>{g['id']} ({len(g['members'])} students)</h3>"
+                     f"<ul>{mem}</ul><details><summary>evidence ({len(g['evidence'])})</summary><ul>{ev}{more}</ul>"
+                     f"</details></div>")
+    return f"<h2>Groups sharing code or design-doc text ({len(groups)})</h2><div class='groups'>{''.join(cards)}</div>"
+
+
 def write_html(rows: list[dict]) -> None:
-    cols = ["student_id", "name", "variant", "test_total", "failed_tests", "flaky_tests", "max_similarity",
-            "similar_to", "doc_text_similarity", "designdoc_missing_q", "review_flags"]
+    cols = ["student_id", "name", "group", "variant", "test_total", "designdoc_mark", "failed_tests", "flaky_tests",
+            "max_similarity", "similar_to", "doc_text_similarity", "designdoc_missing_q", "review_flags"]
+    # Members of a group sit together (largest groups first), everyone else after, by id.
+    gnum = lambda r: int(r["group"][1:]) if r.get("group") else 10**6
+    rows = sorted(rows, key=lambda r: (gnum(r), r["student_id"]))
     body = []
     for r in rows:
         tds = []
@@ -77,18 +112,29 @@ def write_html(rows: list[dict]) -> None:
             v = html.escape(str(r.get(c, "")))
             if c == "student_id":
                 v = f"<a href='students/{v}/'>{v}</a>"
+            elif c == "group" and v:
+                v = f"<a href='#{v}'>{v}</a>"
+            elif c == "review_flags":
+                v += _why_html(r["student_id"])
             tds.append(f"<td class='{c}'>{v}</td>")
-        cls = "flag" if r["review_flags"] else ""
-        body.append(f"<tr class='{cls}'>{''.join(tds)}</tr>")
+        cls = ("flag " if r["review_flags"] else "") + (f"g g{gnum(r) % 2}" if r.get("group") else "")
+        body.append(f"<tr class='{cls}' data-group='{r.get('group', '')}'>{''.join(tds)}</tr>")
     head = "".join(f"<th onclick='sortBy({i})'>{c}</th>" for i, c in enumerate(cols))
     page = f"""<!doctype html><html><head><meta charset='utf-8'><title>PintOS grading review</title>
 <style>body{{font:13px system-ui,sans-serif;margin:0 16px;background:#fff;color:#111}}table{{border-collapse:collapse;width:100%}}
 th,td{{border-bottom:1px solid #ddd;padding:4px 6px;text-align:left;vertical-align:top}}th{{cursor:pointer;position:sticky;top:0;background:#eee}}
 tr.flag td.review_flags{{color:#b60;font-weight:600}}td.failed_tests,td.flaky_tests{{font-size:11px;max-width:320px}}
-input{{margin:8px 0;padding:4px;width:300px}}
-@media (prefers-color-scheme: dark){{body{{background:#161616;color:#ddd}}th{{background:#262626}}th,td{{border-color:#333}}}}</style></head>
+tr.g td:first-child{{border-left:4px solid #8a5cf6}}tr.g1 td:first-child{{border-left-color:#e08a00}}
+input{{margin:8px 0;padding:4px;width:300px}}.m{{color:#666;font-weight:400}}
+.why{{font-weight:400;color:inherit;max-width:520px}}.why code{{font-size:11px;white-space:pre-wrap}}.why ul{{margin:2px 0 6px 16px;padding:0}}
+.groups{{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:8px}}
+.gcard{{border:1px solid #ccc;border-radius:6px;padding:6px 10px}}.gcard h3{{margin:2px 0}}.gcard ul{{margin:4px 0;padding-left:18px}}
+@media (prefers-color-scheme: dark){{body{{background:#161616;color:#ddd}}th{{background:#262626}}th,td,.gcard{{border-color:#333}}.m{{color:#999}}}}</style></head>
 <body><h1>PintOS Lab 2 grading review ({len(rows)} students)</h1>
+{_groups_html(rows)}
+<h2>Students</h2>
 <input placeholder='filter...' oninput='filt(this.value)'> <label><input type='checkbox' style='width:auto' onchange='onlyFlag(this.checked)'> flagged only</label>
+<label><input type='checkbox' style='width:auto' onchange='onlyGroup(this.checked)'> in a group only</label>
 <table id='t'><thead><tr>{head}</tr></thead><tbody>{''.join(body)}</tbody></table>
 <script>
 function sortBy(i){{const tb=document.querySelector('#t tbody');const rs=[...tb.rows];const d=tb.dataset.s==i?-1:1;tb.dataset.s=d==1?i:'';
@@ -96,6 +142,7 @@ rs.sort((a,b)=>{{const x=a.cells[i].innerText,y=b.cells[i].innerText;const nx=pa
 return (isNaN(nx)||isNaN(ny)?x.localeCompare(y):nx-ny)*d}});rs.forEach(r=>tb.appendChild(r))}}
 function filt(q){{q=q.toLowerCase();for(const r of document.querySelectorAll('#t tbody tr'))r.hidden=!r.innerText.toLowerCase().includes(q)}}
 function onlyFlag(on){{for(const r of document.querySelectorAll('#t tbody tr'))r.hidden=on&&!r.classList.contains('flag')}}
+function onlyGroup(on){{for(const r of document.querySelectorAll('#t tbody tr'))r.hidden=on&&!r.dataset.group}}
 </script></body></html>"""
     (RESULTS / "review.html").write_text(page)
 

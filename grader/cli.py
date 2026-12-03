@@ -97,6 +97,23 @@ def cmd_docs(a):
     designdoc.run(_sids(a), jplag=not a.no_jplag)
 
 
+def cmd_marking(a):
+    from grader import marking
+    if a.action == "export":
+        marking.export(_sids(a))
+    elif a.action == "import":
+        marking.import_(Path(a.overrides) if a.overrides else None)
+    elif a.action == "stats":
+        marking.stats()
+    elif a.action == "page":
+        marking.page()
+
+
+def cmd_groups(a):
+    from grader import groups
+    groups.run(_sids(a), threshold=a.threshold)
+
+
 def cmd_report(a):
     from grader import report
     report.run(_sids(a), test_weight=a.test_weight, doc_max=a.doc_max)
@@ -109,6 +126,7 @@ def cmd_all(a):
     cmd_plagiarism(a)
     cmd_signals(a)
     cmd_docs(a)
+    cmd_groups(a)
     if not a.no_grade:
         cmd_grade(a)
     cmd_report(a)
@@ -159,6 +177,13 @@ def main():
     s = sub.add_parser("docs", help="design doc (lab quiz) extraction and checks")
     s.add_argument("--no-jplag", action="store_true")
     s.set_defaults(fn=cmd_docs)
+    s = sub.add_parser("marking", help="design-doc marking: export batches, import marks, stats, override page")
+    s.add_argument("action", choices=["export", "import", "stats", "page"])
+    s.add_argument("--overrides", help="CSV exported from the override page (with import)")
+    s.set_defaults(fn=cmd_marking)
+    s = sub.add_parser("groups", help="cluster students sharing code or design-doc text")
+    s.add_argument("--threshold", type=float, default=0.6)
+    s.set_defaults(fn=cmd_groups)
     s = sub.add_parser("report", help="write results.csv and review.html")
     s.add_argument("--test-weight", type=float, help="percent of final grade from tests, e.g. 60")
     s.add_argument("--doc-max", type=float, help="maximum design-doc mark, for the final column")

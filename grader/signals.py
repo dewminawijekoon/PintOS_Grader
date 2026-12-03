@@ -36,12 +36,39 @@ FUNC_HEAD = re.compile(r"^(?:[A-Za-z_][\w\s\*]*?[\s\*])?([A-Za-z_]\w*)\s*\([^;]*
 KEYWORDS = {"if", "while", "for", "switch", "return", "sizeof", "else", "do"}
 
 
+HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+MAX_EVIDENCE = 10
+
+
+def _added(diff_text: str) -> list[tuple[str, int, str]]:
+    """Added lines of student.diff as (file, line number in the student's file, text)."""
+    out, f, n, in_hunk = [], "", 0, False
+    for l in diff_text.splitlines():
+        if l.startswith("+++ ") and not in_hunk:
+            f = l[4:].split("\t")[0].removeprefix("student/")
+            continue
+        if l.startswith("--- ") and (not in_hunk or l.startswith("--- base/")):
+            in_hunk = False
+            continue
+        m = HUNK_RE.match(l)
+        if m:
+            n, in_hunk = int(m.group(1)), True
+        elif in_hunk and l.startswith("+"):
+            out.append((f, n, l[1:]))
+            n += 1
+        elif in_hunk and l.startswith(" "):
+            n += 1
+    return out
+
+
 def _added_lines(diff_text: str) -> list[str]:
-    return [l[1:] for l in diff_text.splitlines() if l.startswith("+") and not l.startswith("+++")]
+    return [t for _, _, t in _added(diff_text)]
 
 
-def _functions(lines: list[str]) -> tuple[int, int, int]:
-    """(new functions, K&R-brace functions, functions with a block comment right above)."""
+def _functions(lines: list[str], names: list[str] | None = None) -> tuple[int, int, int]:
+    """(new functions, K&R-brace functions, functions with a block comment right above).
+
+    If `names` is given, the names of K&R-brace functions are appended to it."""
     n = knr = doc = 0
     for i, line in enumerate(lines):
         if not line or line[0] in " \t#/*}" or line.rstrip().endswith(";"):
@@ -54,6 +81,8 @@ def _functions(lines: list[str]) -> tuple[int, int, int]:
             continue
         n += 1
         knr += bool(m.group(2))
+        if m.group(2) and names is not None:
+            names.append(m.group(1))
         prev = [l.strip() for l in lines[max(0, i - 3):i] if l.strip()]
         # GNU style puts the return type on the line above; skip it when looking for a comment.
         if prev and not prev[-1].endswith("*/") and len(prev) >= 2:
@@ -65,15 +94,27 @@ def _functions(lines: list[str]) -> tuple[int, int, int]:
 def code_metrics(sid: str) -> dict:
     sdir = student_dir(sid)
     diff = (sdir / "student.diff").read_text(errors="replace") if (sdir / "student.diff").exists() else ""
-    added = _added_lines(diff)
+    located = _added(diff)
+    added = [t for _, _, t in located]
     added_text = "\n".join(added)
-    comment_lines = [l for l in added if re.match(r"\s*(/\*|\*|//)", l) or "/*" in l or "//" in l]
-    code_lines = [l for l in added if l.strip() and l not in comment_lines]
+    is_comment = [bool(re.match(r"\s*(/\*|\*|//)", l) or "/*" in l or "//" in l) for l in added]
+    comment_lines = [l for l, c in zip(added, is_comment) if c]
+    code_lines = [l for l, c in zip(added, is_comment) if l.strip() and not c]
     comments_text = "\n".join(comment_lines)
     phrases = PHRASE_RE.findall(comments_text)
-    n_funcs, knr, doc = _functions(added)
+    knr_names: list[str] = []
+    n_funcs, knr, doc = _functions(added, knr_names)
     examples = [l.strip() for l in comment_lines if PHRASE_RE.search(l)][:5]
+    phrase_ev, unicode_ev = [], []
+    for (f, n, l), c in zip(located, is_comment):
+        if c and len(phrase_ev) < MAX_EVIDENCE and (pm := PHRASE_RE.search(l)):
+            phrase_ev.append({"file": f, "line": n, "match": pm.group(0), "text": l.strip()[:200]})
+        if len(unicode_ev) < MAX_EVIDENCE and (um := UNICODE_RE.findall(l)):
+            unicode_ev.append({"file": f, "line": n, "chars": "".join(sorted(set(um))), "text": l.strip()[:200]})
     return {
+        "phrase_evidence": phrase_ev,
+        "unicode_evidence": unicode_ev,
+        "knr_functions": knr_names,
         "added_lines": len(added),
         "comment_ratio": round(len(comment_lines) / max(1, len(code_lines)), 3),
         "llm_phrases_per100": round(100 * len(phrases) / max(1, len(comment_lines)), 2),
@@ -152,29 +193,55 @@ def run(sids: list[str], since: str = "2026-08-01") -> None:
         allm[sid] = m
     out_ratio = _outliers({s: m["comment_ratio"] for s, m in allm.items() if m["added_lines"] >= 50})
     out_phr = _outliers({s: m["llm_phrases_per100"] for s, m in allm.items() if m["added_lines"] >= 50})
+    def dist(key):
+        xs = sorted(m[key] for m in allm.values() if m["added_lines"] >= 50 and m[key] is not None)
+        return {"median": xs[len(xs) // 2], "p90": xs[int(len(xs) * 0.9)]} if xs else {}
+    class_ratio, class_phr = dist("comment_ratio"), dist("llm_phrases_per100")
+
+    def ev(items):
+        return [f"{e['file']}:{e['line']}  {e['text']}" for e in items]
+
     summary = {}
     for sid, m in allm.items():
-        sig = []
+        sig, why = [], []
         if sid in out_ratio:
             sig.append(f"comment ratio {m['comment_ratio']} (class outlier)")
+            why.append({"signal": sig[-1], "detail": f"{m['comment_ratio']} comment lines per code line in added code; "
+                        f"class median {class_ratio.get('median')}, 90th percentile {class_ratio.get('p90')}",
+                        "evidence": []})
         if sid in out_phr:
             sig.append(f"LLM-style phrases {m['llm_phrases_per100']}/100 comment lines")
+            why.append({"signal": sig[-1], "detail": f"class median {class_phr.get('median')}, "
+                        f"90th percentile {class_phr.get('p90')}; matched words shown first",
+                        "evidence": [f"[{e['match']}] " + s for e, s in zip(m["phrase_evidence"], ev(m["phrase_evidence"]))]})
         if m["unicode_punct"] >= 3:
             sig.append(f"{m['unicode_punct']} unicode punctuation/emoji chars in code")
+            why.append({"signal": sig[-1], "detail": "curly quotes, dashes, arrows or emoji rarely typed in C code",
+                        "evidence": [f"[{e['chars']}] " + s for e, s in zip(m["unicode_evidence"], ev(m["unicode_evidence"]))]})
         if m["knr_brace_ratio"] is not None and m["new_functions"] >= 3 and m["knr_brace_ratio"] >= 0.8:
             sig.append(f"K&R braces in {m['knr_brace_ratio']:.0%} of new functions (Pintos uses GNU style)")
+            why.append({"signal": sig[-1], "detail": f"{len(m['knr_functions'])} of {m['new_functions']} new functions "
+                        "open the brace on the header line", "evidence": m["knr_functions"][:20]})
         # doc_comment_ratio is recorded but not flagged: Pintos style comments every function.
         g = m["git"]
         if g and g.get("commits", 0) >= 1 and m["added_lines"] >= 100:
+            gsig = []
             if g["commits"] <= 2 or g["largest_commit_share"] >= 0.9:
-                sig.append(f"git: {g['commits']} commits, largest commit = {g['largest_commit_share']:.0%} of insertions")
+                gsig.append(f"git: {g['commits']} commits, largest commit = {g['largest_commit_share']:.0%} of insertions")
             if g["span_hours"] < 2 and g["commits"] > 2:
-                sig.append(f"git: all {g['commits']} commits within {g['span_hours']} h")
+                gsig.append(f"git: all {g['commits']} commits within {g['span_hours']} h")
+            for s in gsig:
+                sig.append(s)
+                why.append({"signal": s, "detail": f"{g['commits']} student commits on {g['active_days']} day(s), "
+                            f"span {g['span_hours']} h, {m['added_lines']} added lines; commit subjects:",
+                            "evidence": g.get("subjects", [])})
         m["signals"] = sig
+        m["why"] = why
         summary[sid] = m
         save_json(student_dir(sid) / "signals.json", m)
         meta = load_meta(sid)
         meta["ai_signals"] = sig
+        meta["ai_why"] = why
         meta["flags"] = [f for f in meta.get("flags", []) if f != "ai_signals"]
         if len(sig) >= 2:
             add_flag(meta, "ai_signals")
