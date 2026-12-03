@@ -32,7 +32,9 @@ Moodle zip ─► ingest ─► inspect ─► normalize ─► grade (Docker, 3
 | `plagiarism` | Runs JPlag (C mode) on the changed files, with all three baselines as base code. Also finds students whose added code is identical once comments and whitespace are removed. |
 | `signals` | Rule-based AI-usage indicators (see below). |
 | `docs` | Design doc = lab quiz. Finds the doc (DESIGNDOC, md, txt, pdf, docx) and splits it into the answers to A1–A4 and B1–B11. Flags missing or incomplete docs, free-form docs, Project 1 docs and doc/code mismatches. Checks for copying with paragraph hashing and JPlag text mode. |
-| `report` | Writes `results/results.csv` and `results/review.html`. |
+| `groups` | Clusters students linked by identical code, JPlag similarity ≥ 0.6, or shared design-doc text. Writes `results/groups.json`. |
+| `marking` | Design-doc marking (0–2 per question, rubric in `grader/rubric.py`). `export` writes de-duplicated batches per question with opaque item ids; `import` merges the marker's TSV output and TA overrides into `results/designdoc_marks.csv`; `stats` shows score distributions; `page` writes the keyboard override page `results/designdoc_marking.html`. |
+| `report` | Writes `results/results.csv` and `results/review.html` (groups first, a "why" panel for each AI-signal flag). |
 
 Each stage is resumable and stores its state in `results/students/<id>/`.
 
@@ -81,6 +83,8 @@ These indicators are computed on the student's own added code:
 - git history: only commits after `--since`, excluding the cloned upstream history.
 
 A student is flagged only when two or more indicators fire. Decide with a viva, not with this flag.
+Each fired indicator lists its evidence in `review.html`: file:line of the matching comments or
+characters, the class median and 90th percentile, the K&R function names, and the commit subjects.
 
 ## Setup (grading server)
 
@@ -110,6 +114,7 @@ $PY -m grader diff
 $PY -m grader plagiarism
 $PY -m grader signals --since 2026-08-01
 $PY -m grader docs
+$PY -m grader groups
 $PY -m grader report                       # results/results.csv, results/review.html
 ```
 
@@ -125,8 +130,13 @@ already done; add `--force` to redo them.
 
 ### Manual work
 1. Open `results/review.html` and work through the flagged students.
-2. Open `results/designdoc_review.html` and mark the answers question by question in
-   `results/designdoc_marks.csv`. That file is created once and never overwritten.
+2. Design docs, either by hand or with an LLM marker:
+   - By hand: open `results/designdoc_review.html` and fill in `results/designdoc_marks.csv`.
+   - With a marker: run `marking export`. The marker reads `results/marking/batches/` (rubric
+     included; students appear only as item ids) and writes `results/marking/out/<Q>.tsv`.
+     Then run `marking import`, `marking stats` and `marking page`. Override marks in the
+     page with the keys 0/1/2, export the CSV, and run `marking import --overrides <csv>`.
+     Overrides always win. `import` backs up the previous CSV to `.csv.bak`.
 3. Run `$PY -m grader report --test-weight 60 --doc-max <max doc mark>` to add a `final` column.
 4. View the plagiarism report with
    `java -jar tools/jplag.jar -M VIEW results/plagiarism/code/jplag.jplag`.
