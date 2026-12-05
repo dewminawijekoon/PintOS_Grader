@@ -30,7 +30,7 @@ MOODLE = RESULTS / "moodle"
 SHEET = MOODLE / "marks_sheet.csv"
 MANUAL = ["screenshots_10", "penalty_pct", "penalty_on", "penalty_reason"]
 COLS = ["student_id", "name", "moodle_id", "group", "code_50", "doc_40", "screenshots_10", "suggested_penalty",
-        "suggested_on", "penalty_pct", "penalty_on", "penalty_reason", "final_100", "status", "feedback"]
+        "suggested_on", "penalty_pct", "penalty_on", "penalty_reason", "build_fix", "final_100", "status", "feedback"]
 CORE_FILES = ("userprog/process.c", "userprog/syscall.c")
 MAX_WORDS = 140
 
@@ -248,14 +248,19 @@ def _penalty_line(pct: float, on: str) -> str:
     return f"- A {pct:g}% academic integrity penalty was applied to {part}, because {what}."
 
 
+def _fix_line(fix: dict) -> str:
+    return (f"- Your code did not build as submitted, because {fix['student_note']}. It was tested after the grader "
+            f"fixed only that, with a {fix['penalty_pct']:g}% penalty on the code part.")
+
+
 def feedback(sid: str, res: dict, marks: dict, val: dict, pct_of_90: float,
-             penalty: tuple[float, str] | None, plain: dict | None = None) -> list[str]:
+             penalty: tuple[float, str] | None, plain: dict | None = None, fix: dict | None = None) -> list[str]:
     plain = plain or {}
     ladder = ((3, 3, 3), (3, 2, 3), (2, 3, 2), (3, 1, 2), (2, 1, 1), (2, 0, 1))
     for max_each, max_areas, causes in ladder:
         code, _ = _code_lines(sid, res, val, max_areas, causes)
         doc, _ = _doc_lines(sid, marks, plain, max_each)
-        paras = code + doc
+        paras = ([_fix_line(fix)] if fix else []) + code + doc
         if penalty:
             paras.append(_penalty_line(*penalty))
         if not paras:
@@ -292,6 +297,11 @@ def build_sheet(sids: list[str]) -> dict[str, dict]:
         pct = _num(man["penalty_pct"])
         on = man["penalty_on"] or son or "all"
         c_eff = code50 * (1 - pct / 100) if pct and on in ("code", "all") else code50
+        # The tree was graded with a grader fix; its note and penalty are read live from fix.json.
+        fix = (load_json(RESULTS / "fixes" / sid / "fix.json") or None) \
+            if meta.get("grader_fix") and res.get("build_ok") else None
+        if fix:  # graded after a grader build fix: its penalty applies to the code part
+            c_eff *= 1 - fix["penalty_pct"] / 100
         d_eff = doc40 * (1 - pct / 100) if pct and on in ("doc", "all") else doc40
         shots = _num(man["screenshots_10"])
         held = []
@@ -300,10 +310,11 @@ def build_sheet(sids: list[str]) -> dict[str, dict]:
         if meta.get("group") and man["penalty_pct"] == "":
             held.append(f"copy group {meta['group']}: penalty not decided (enter 0 for none)")
         final = round(c_eff + d_eff + (shots or 0), 2)
-        paras = feedback(sid, res, marks, val, (code50 + doc40) / 90 * 100, (pct, on) if pct else None, plain)
+        paras = feedback(sid, res, marks, val, (code50 + doc40) / 90 * 100, (pct, on) if pct else None, plain, fix)
         rows[sid] = {
             "student_id": sid, "name": meta.get("name", ""), "moodle_id": meta.get("moodle_id", ""),
             "group": meta.get("group", ""), "code_50": code50, "doc_40": doc40, **man,
+            "build_fix": f"{fix['penalty_pct']:g}% on code: {fix['note']}" if fix else "",
             "suggested_penalty": sp or "", "suggested_on": son, "penalty_on": man["penalty_on"] or (son if pct else ""),
             "final_100": final if shots is not None else "", "status": "ready" if not held else "held: " + "; ".join(held),
             "feedback": "\n".join(paras),
