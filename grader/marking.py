@@ -33,6 +33,7 @@ BATCHES = MDIR / "batches"
 OUT = MDIR / "out"
 MAP = MDIR / "map.json"
 OVERRIDES = MDIR / "overrides.json"
+REMARK = MDIR / "remark.json"      # answers re-marked after a parser fix: {"R01": {"sid", "q", "text"}}
 PART_WORDS = 9000      # one part = one Read for the marker
 CALIB_N = 10
 
@@ -188,6 +189,28 @@ def export(sids: list[str]) -> None:
         print(f"  {q:9s} {len(fs)} file(s) {words:7d} words")
 
 
+def remark_export(pairs: list[tuple[str, str]]) -> None:
+    """Write one batch of (sid, question) answers to re-mark (e.g. after the doc parser improved).
+    Results go to out/REMARK.tsv and sit above the first marking, below TA overrides."""
+    sids = load_json(MAP)["sids"]
+    names = _name_tokens(sids)
+    items, blocks = {}, []
+    for i, (sid, q) in enumerate(sorted(pairs), 1):
+        rid = f"R{i:02d}"
+        text = _scrub((_doc(sid).get("answers") or {}).get(q, "").strip(), names)
+        items[rid] = {"sid": sid, "q": q, "text": text}
+        blocks.append(f"=== {rid} (question {q}) ===\n{_wrap(text) or '(no answer)'}")
+    save_json(REMARK, items)
+    header = (f"{SCALE}\n\nEach item names its question; the rubric for every question is in RUBRIC.txt.\n\n"
+              "Output: write one line per item to results/marking/out/REMARK.tsv, tab-separated, no header:\n"
+              "  <item id>\\t<score 0|1|2>\\t<reason>\n"
+              "The reason is shown to the student as feedback: one plain sentence addressed to the student "
+              "(\"Your answer ...\"), at most 25 words, naming the key point met or missed. No semicolons, "
+              "no praise words.")
+    (BATCHES / "REMARK.txt").write_text(header + "\n\n" + "\n\n".join(blocks) + "\n")
+    print(f"remark export: {len(items)} answers -> {BATCHES / 'REMARK.txt'}")
+
+
 def _read_tsv(p: Path, ncols: int) -> list[list[str]]:
     rows = []
     if not p.exists():
@@ -258,6 +281,15 @@ def collect() -> tuple[dict, list[str]]:
                 marks[sid][q] = {"score": sc, "reason": why, "source": "llm-freeform"}
             else:
                 problems.append(f"FREEFORM: {fid} {q} not marked")
+    rm = load_json(REMARK, {}) or {}
+    got = {rid: (_score(sc), why) for rid, sc, why in _read_tsv(OUT / "REMARK.tsv", 3)}
+    for rid, it in rm.items():
+        if got.get(rid, (None,))[0] is None:
+            problems.append(f"REMARK: {rid} not marked")
+            continue
+        sc, why = got[rid]
+        marks[it["sid"]][it["q"]] = {"score": sc, "reason": why, "source": "llm-remark",
+                                     "first": marks[it["sid"]].get(it["q"], {}).get("score")}
     for sid, qs in load_overrides().items():
         for q, o in qs.items():
             if sid in marks:
