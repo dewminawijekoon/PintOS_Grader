@@ -310,8 +310,49 @@ def build_sheet(sids: list[str]) -> dict[str, dict]:
     n_ready = sum(1 for r in rows.values() if r["status"] == "ready")
     words = sorted(len(r["feedback"].split()) for r in rows.values())
     print(f"marks sheet: {len(rows)} students, {n_ready} ready, {len(rows) - n_ready} held -> {SHEET}")
-    print(f"  feedback words: median {words[len(words) // 2]}, max {words[-1]}")
+    print(f"  feedback words: median {words[len(words) // 2]}, max {words[-1]}; preview -> {write_preview(rows)}")
     return rows
+
+
+def write_preview(rows: dict[str, dict]) -> Path:
+    """results/moodle/preview.html: every student's marks, status and feedback as Moodle will show it."""
+    cards = []
+    for sid in sorted(rows):
+        r = rows[sid]
+        st = r["status"]
+        cls = "ready" if st == "ready" else "held"
+        pen = (f"penalty {r['penalty_pct']}% on {r['penalty_on'] or 'all'}" if r["penalty_pct"] else
+               f"suggested penalty {r['suggested_penalty']}% on {r['suggested_on']}" if r["suggested_penalty"] else "")
+        fin = r["final_100"] if r["final_100"] != "" else f"{float(r['code_50']) + float(r['doc_40']):.2f} + screenshots"
+        grp = f" <span class='g'>{r['group']}</span>" if r["group"] else ""
+        text = " ".join(f"{r['name']} {sid} {r['group']} {st} {r['feedback']}".split()).lower()
+        cards.append(
+            f"<div class='card {cls}' data-t='{html.escape(text)}'>"
+            f"<div class='h'><b>{sid}</b> {html.escape(r['name'])}"
+            f"{grp}"
+            f"<span class='m'>code {r['code_50']}/50 · doc {r['doc_40']}/40 · screenshots "
+            f"{r['screenshots_10'] or '–'}/10 · <b>final {fin}</b></span></div>"
+            f"<div class='st'>{html.escape(st)}{' · ' + html.escape(pen) if pen else ''}</div>"
+            f"<div class='fb'>{_html(r['feedback'].split(chr(10)))}</div>"
+            f"<div class='m'>{len(r['feedback'].split())} words</div></div>")
+    n_ready = sum(1 for r in rows.values() if r["status"] == "ready")
+    page = f"""<!doctype html><html><head><meta charset='utf-8'><title>Moodle feedback preview</title>
+<style>body{{font:14px system-ui,sans-serif;margin:0 16px;background:#fff;color:#111}}
+header{{position:sticky;top:0;background:#fff;padding:8px 0;border-bottom:1px solid #ccc}}
+.card{{border:1px solid #ddd;border-left:5px solid #2a9d4b;border-radius:6px;margin:10px 0;padding:8px 12px;max-width:900px}}
+.card.held{{border-left-color:#d08a00}}.h .m{{float:right}}.m{{color:#666;font-size:12px}}.st{{font-size:12px;color:#a35d00;margin:2px 0}}
+.card.ready .st{{color:#2a7d3b}}.g{{background:#ece6ff;border-radius:4px;padding:0 5px;font-size:12px}}.fb p{{margin:6px 0}}
+input{{padding:4px;width:300px}}
+@media (prefers-color-scheme: dark){{body,header{{background:#161616;color:#ddd}}.card{{border-color:#333}}.m{{color:#999}}.g{{background:#3a3160}}}}</style></head>
+<body><header><b>Moodle feedback preview</b> · {len(rows)} students, {n_ready} ready, {len(rows) - n_ready} held ·
+<input placeholder='search id, name, test, group, "held"...' oninput='f(this.value)'>
+<label><input type='checkbox' style='width:auto' onchange='g(this.checked)'> copy groups only</label></header>
+{''.join(cards)}
+<script>function f(q){{q=q.toLowerCase();for(const c of document.querySelectorAll('.card'))c.hidden=!c.dataset.t.includes(q)}}
+function g(on){{for(const c of document.querySelectorAll('.card'))c.hidden=on&&!c.querySelector('.g')}}</script></body></html>"""
+    out = MOODLE / "preview.html"
+    out.write_text(page)
+    return out
 
 
 def _html(paras: list[str]) -> str:
