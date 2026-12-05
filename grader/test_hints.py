@@ -6,48 +6,54 @@ cause written for students. TESTS gives a one-line description per test (all 76 
 from __future__ import annotations
 
 AREAS: dict[str, dict] = {
+    # label: used in "Five <label> tests failed"; short: used in "You also lost marks on ..."
     "args": {
-        "label": "argument passing",
-        "cause": "argv[] is not laid out correctly on the user stack (tokenising, reverse order, word "
-                 "alignment, argv[argc] = NULL, argc/argv/fake return address).",
+        "label": "argument passing", "short": "argument passing",
+        "cause": "The argv[] layout that your code builds on the user stack is probably off. Check the order of "
+                 "the pushed strings, the word alignment, the NULL at argv[argc], and that argv, argc and a fake "
+                 "return address are pushed last.",
     },
     "badptr": {
-        "label": "bad user pointers",
-        "cause": "a user pointer is used without validation; check every address (below PHYS_BASE, mapped, "
-                 "whole buffer/string, page boundaries) and end the process with exit(-1).",
+        "label": "bad pointer", "short": "bad pointer handling",
+        "cause": "The kernel uses a user pointer before checking it. Every pointer, buffer and string has to be "
+                 "checked (below PHYS_BASE and mapped, across every page it touches), and the process should "
+                 "exit with -1 when one is bad.",
     },
     "fault": {
-        "label": "faults in user programs",
-        "cause": "a page fault caused by user code must kill only that process with exit(-1), not panic the kernel.",
+        "label": "user page fault", "short": "page faults in user code",
+        "cause": "A page fault caused by user code should kill only that process with exit(-1). It should never "
+                 "panic the kernel.",
     },
     "files": {
-        "label": "file system calls",
-        "cause": "a file syscall returns the wrong value or mishandles an fd (invalid/closed fd, stdin/stdout, "
-                 "zero-length read/write, closing twice).",
+        "label": "file system call", "short": "some file system calls",
+        "cause": "One of the file system calls returns the wrong value or mishandles a file descriptor, for "
+                 "example an invalid or already closed fd, stdin or stdout, or a zero-length read or write.",
     },
     "process": {
-        "label": "exec / wait / exit",
-        "cause": "exec must wait for the child's load result and return -1 on failure; wait must return the "
-                 "child's exit status once, and -1 for non-children or killed children.",
+        "label": "exec/wait", "short": "exec and wait",
+        "cause": "This usually means exec returns before the child has finished loading, or wait does not return "
+                 "the child's exit status correctly (once per child, and -1 for children that were killed or "
+                 "are not yours).",
     },
     "rox": {
-        "label": "denying writes to running executables",
-        "cause": "call file_deny_write() on the loaded executable and keep it open until the process exits.",
+        "label": "executable write protection", "short": "write protection of running executables",
+        "cause": "When load() opens the executable, call file_deny_write() on it and keep the file open until "
+                 "the process exits.",
     },
     "oom": {
-        "label": "resource cleanup",
-        "cause": "resources leak or the kernel fails when memory runs out; free child records, close all fds and "
-                 "release pages in process_exit, and handle allocation failures in exec/load.",
+        "label": "out-of-memory", "short": "cleanup when memory runs out",
+        "cause": "When memory runs out, exec has to fail cleanly, and process_exit() has to free everything the "
+                 "process held: child records, open files and pages.",
     },
     "fs": {
-        "label": "file system under load",
-        "cause": "read/write on larger files or many files fails; check returned byte counts, file positions and "
-                 "that exec/wait work for many children.",
+        "label": "file system", "short": "file system tests",
+        "cause": "Reads and writes on larger files or many files go wrong. Check the byte counts that read and "
+                 "write return, and the file position after each call.",
     },
     "sync": {
-        "label": "concurrent file access",
-        "cause": "a race: guard every file-system call with one global lock and make sure exec/wait between "
-                 "many children are synchronised.",
+        "label": "concurrent file access", "short": "concurrent file access",
+        "cause": "This points to a race between processes. Every file system call should run under one global "
+                 "lock, and exec and wait must stay correct with many children running at once.",
     },
 }
 

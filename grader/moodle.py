@@ -32,7 +32,7 @@ MANUAL = ["screenshots_10", "penalty_pct", "penalty_on", "penalty_reason"]
 COLS = ["student_id", "name", "moodle_id", "group", "code_50", "doc_40", "screenshots_10", "suggested_penalty",
         "suggested_on", "penalty_pct", "penalty_on", "penalty_reason", "final_100", "status", "feedback"]
 CORE_FILES = ("userprog/process.c", "userprog/syscall.c")
-MAX_WORDS = 120
+MAX_WORDS = 140
 
 
 def _num(x):
@@ -51,8 +51,20 @@ def _test_value() -> dict[str, float]:
     return val
 
 
+NUM = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+
+
+def _n(k: int) -> str:
+    return NUM[k] if k < len(NUM) else str(k)
+
+
+def _and(xs: list[str]) -> str:
+    xs = list(xs)
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
 def _failure(sid: str, test: str, runs: int) -> str:
-    """First informative line of the test's .result in the first run where it failed."""
+    """How the test failed, as a phrase that follows the test name ("... failed with `...`")."""
     for r in range(1, max(runs, 1) + 1):
         p = student_dir(sid) / "runs" / f"run{r}" / (test + ".result")
         if not p.exists():
@@ -63,15 +75,21 @@ def _failure(sid: str, test: str, runs: int) -> str:
         body = [l.rstrip() for l in lines[1:] if l.strip()]
         text = "\n".join(body)
         if "failed to match" in text:
-            diff = text.split("Differences in", 1)[-1].splitlines()[1:]
-            for l in diff:
+            for l in text.split("Differences in", 1)[-1].splitlines()[1:]:
                 if l.startswith("+ "):
-                    return f"unexpected output “{l[2:].strip()[:90]}”"
+                    return f"printed `{l[2:].strip()[:90]}` where the expected output differs"
                 if l.startswith("- "):
-                    return f"missing output “{l[2:].strip()[:90]}”"
-            return "output did not match the expected output"
-        return body[0][:120] if body else "failed with no output"
-    return "did not run (time-out or crash)"
+                    return f"never printed `{l[2:].strip()[:90]}`"
+            return "printed output that did not match the expected output"
+        if body:
+            b = body[0].strip()
+            if b.lower().startswith("kernel panic"):
+                return f"crashed the kernel (`{b[:110]}`)"
+            if "timed out" in b.lower() or "timeout" in b.lower():
+                return "did not finish before the time limit"
+            return f"failed with `{b[:110]}`"
+        return "failed without printing anything"
+    return "did not finish (the run timed out or crashed)"
 
 
 def _build_error(sid: str) -> str:
@@ -80,8 +98,11 @@ def _build_error(sid: str) -> str:
         return ""
     for line in log.read_text(errors="replace").splitlines():
         if re.search(r"\berror\b", line, re.I):
-            line = re.sub(r"^.*?/src/|^\.\./(\.\./)?", "", line.strip())
-            return line[:160]
+            line = re.sub(r"^.*?/src/|^(\.\./)+", "", line.strip())
+            m = re.match(r"([\w./-]+\.[chS]):(\d+)(?::\d+)?:\s*(?:fatal )?error:\s*(.*)", line)
+            if m:
+                return f"The compiler stopped at `{m.group(1)}`, line {m.group(2)}: {m.group(3)[:120]}."
+            return f"The first error was `{line[:140]}`."
     return ""
 
 
@@ -107,154 +128,138 @@ def _copy_evidence(sid: str, exact: list[dict]) -> tuple[int | None, str]:
     return pct, on
 
 
-REMARKS = {
-    "top_clean": [
-        "Excellent work: a complete, robust implementation and a clear design document.",
-        "Very well done. This is a thorough implementation, well documented.",
-        "Outstanding submission. Everything required works and is well explained.",
-    ],
-    "top": [
-        "Excellent work overall. Revisiting {area} would make it complete.",
-        "Very well done. Only {area} needs a second look.",
-        "Strong submission. Tighten up {area} and it would be full marks.",
-    ],
-    "good": [
-        "Solid work. The main thing to revisit is {area}.",
-        "Good implementation overall; {area} is where most marks were lost, so focus there.",
-        "A good submission. Strengthen {area} before moving on to the next project.",
-    ],
-    "fair": [
-        "A reasonable start, but {area} needs more work. Re-read that part of the Pintos user-programs "
-        "documentation and run make check before submitting.",
-        "Parts of the project work, but {area} needs attention. Test each system call with make check as you go.",
-    ],
-    "low": [
-        "Much of the required functionality is not working yet. Start with {area}, and run make check "
-        "before submitting.",
-        "Most tests did not pass. Focus first on {area}; working through the tests one by one with make check helps.",
-    ],
-    "build": [
-        "Always do a clean build (make clean, then make) and run the tests before submitting: "
-        "one compile error stops every test.",
-    ],
-    "stretch": [
-        "As a next step, try validating user memory with the page-fault method; it is faster and good "
-        "preparation for virtual memory.",
-        "As a next step, look at how your fd and child bookkeeping would extend to multithreaded processes.",
-    ],
-}
+FULL_MARKS = [
+    "Good work. All the tests pass and the design document covers every question.",
+    "Good work. Every test passes and the design document answers all the questions.",
+]
+STRETCH = [
+    "If you want to take it further, try validating user memory through the page fault handler instead of "
+    "checking each pointer with `pagedir_get_page()`. It is faster, and the same idea comes back in the "
+    "virtual memory project.",
+    "If you want to take it further, think about how your fd table and child records would have to change "
+    "to support processes with more than one thread.",
+]
 
 
-def _pick(key: str, sid: str, **kw) -> str:
-    opts = REMARKS[key]
-    i = int(hashlib.sha1((sid + key).encode()).hexdigest(), 16) % len(opts)
-    return opts[i].format(**kw)
+def _pick(opts: list[str], sid: str, salt: str) -> str:
+    return opts[int(hashlib.sha1((sid + salt).encode()).hexdigest(), 16) % len(opts)]
 
 
-def _code_lines(sid: str, res: dict, val: dict[str, float], detail: bool,
-                max_areas: int = 3, causes: int = 3) -> tuple[list[str], dict[str, float]]:
+def _plain_reasons() -> dict[tuple[str, int, str], str]:
+    terse = RESULTS / "marking" / "reasons_terse.txt"
+    plain = RESULTS / "marking" / "reasons_plain.tsv"
+    if not terse.exists() or not plain.exists():
+        return {}
+    by_id = {}
+    for line in plain.read_text(errors="replace").splitlines():
+        if "\t" in line:
+            i, s = line.split("\t", 1)
+            by_id[i.strip()] = s.strip()
+    out = {}
+    for line in terse.read_text(errors="replace").splitlines()[1:]:
+        parts = line.split("\t")
+        if len(parts) >= 4 and parts[0] in by_id:
+            out[(parts[1], int(parts[2]), "\t".join(parts[3:]).strip())] = by_id[parts[0]]
+    return out
+
+
+def _code_lines(sid: str, res: dict, val: dict[str, float], max_areas: int = 3,
+                causes: int = 3) -> tuple[list[str], dict[str, float]]:
     status = res.get("status")
     if status == "NO_CODE":
-        return ["No Pintos source code was found in the submission, so no tests could run."], {"code": 50}
+        return ["- No Pintos source code was found in your submission, so none of the tests could run."], {"code": 50}
     if not res.get("build_ok"):
         err = _build_error(sid)
-        return [f"The kernel did not compile, so no tests could run{': ' + err if err else '.'}"], {"build": 50}
+        return [f"- The kernel did not compile, so none of the tests could run. {err} Before submitting, do a "
+                "clean build (`make clean`, then `make`) from exactly the files you are submitting, and run the "
+                "tests once.".replace("  ", " ")], {"build": 50}
     runs = res.get("runs") or 1
     passes = res.get("passes", {})
     lost = {t: val[t] * (1 - passes.get(t, 0) / runs) for t in val if passes.get(t, 0) < runs}
     if not lost:
         return [], {}
-    by_area = defaultdict(float)
-    for t, v in lost.items():
-        by_area[AREA_OF.get(short(t), "files")] += v
+    area_tests = defaultdict(list)
+    for t in sorted(lost, key=lambda t: -lost[t]):
+        area_tests[AREA_OF.get(short(t), "files")].append(t)
+    by_area = {a: sum(lost[t] for t in ts) for a, ts in area_tests.items()}
+    areas = sorted(by_area, key=lambda a: -by_area[a])
     lines = []
-    if len(lost) <= 3 and detail:
-        seen = set()
-        for t in sorted(lost, key=lambda t: -lost[t]):
-            n = short(t)
-            a = AREA_OF.get(n, "files")
-            p = passes.get(t, 0)
-            what = TESTS.get(n, n)
-            msg = _failure(sid, t, runs)
-            if p:
-                line = (f"Test {n} ({what}) passed in only {p} of {runs} runs, which suggests a race condition: "
-                        f"{msg}.")
+    few = len(lost) <= 3
+    for i, a in enumerate(areas[:max_areas]):
+        ts = area_tests[a]
+        flaky = [t for t in ts if passes.get(t, 0)]
+        failed = [t for t in ts if not passes.get(t, 0)]
+        parts = []
+        if failed:
+            if few or len(failed) <= 3:
+                names = _and([short(t) for t in failed])
+                if len(failed) == 1:
+                    parts.append(f"{names} {_failure(sid, failed[0], runs)}.")
+                else:
+                    parts.append(f"{names} failed. For example, {short(failed[0])} {_failure(sid, failed[0], runs)}.")
             else:
-                line = f"Test {n} ({what}) failed: {msg}."
-            if a not in seen:
-                line += f" Likely cause: {AREAS[a]['cause']}"
-                seen.add(a)
-            lines.append(line)
-    else:
-        areas = sorted(by_area, key=lambda a: -by_area[a])
-        for i, a in enumerate(areas[:max_areas]):
-            ts = [t for t in lost if AREA_OF.get(short(t), "files") == a]
-            ex = max(ts, key=lambda t: lost[t])
-            flaky = sum(1 for t in ts if passes.get(t, 0))
-            fl = f" ({flaky} only some runs)" if flaky else ""
-            line = (f"{len(ts)} {AREAS[a]['label']} test{'s' if len(ts) > 1 else ''} failed{fl}, "
-                    f"e.g. {short(ex)}: {_failure(sid, ex, runs)}.")
-            if i < causes:
-                line += f" Likely cause: {AREAS[a]['cause']}"
-            lines.append(line)
-        if len(areas) > max_areas:
-            lines.append("Also lost marks in: " + ", ".join(AREAS[a]["label"] for a in areas[max_areas:]) + ".")
-    return lines, dict(by_area)
+                parts.append(f"{_n(len(failed)).capitalize()} {AREAS[a]['label']} tests failed. For example, "
+                             f"{short(failed[0])} {_failure(sid, failed[0], runs)}.")
+        for t in flaky[:2]:
+            parts.append(f"{short(t)} passed in only {_n(passes[t])} of {_n(runs)} runs, which points to a race "
+                         "condition.")
+        if i < causes:
+            parts.append(AREAS[a]["cause"])
+        lines.append("- " + " ".join(parts))
+    if len(areas) > max_areas:
+        lines.append("- You also lost marks on " + _and([AREAS[a]["short"] for a in areas[max_areas:]]) + ".")
+    return lines, by_area
 
 
-def _doc_lines(sid: str, marks: dict, max_reasons: int) -> tuple[list[str], float]:
+def _doc_lines(sid: str, marks: dict, plain: dict, max_each: int) -> tuple[list[str], float]:
     row = marks.get(sid, {})
     if not row:
         return [], 0.0
-    reasons = {r.get("reason") for r in row.values() if r.get("source") == "auto"}
+    if all(row.get(q, {}).get("source") == "auto" for q in QIDS) and \
+            all(row[q]["score"] == 0 for q in QIDS):
+        why = row[QIDS[0]].get("reason", "")
+        msg = "No design document was found in your submission." if "no design" in why else \
+            "You submitted the Project 1 design document instead of the Project 2 one."
+        return [f"- {msg}"], 40.0
     lost = [q for q in QIDS if row.get(q, {}).get("score", 2) < 2]
-    if len(lost) == len(QIDS) and reasons and len(reasons) == 1 and all(row[q]["source"] == "auto" for q in QIDS):
-        return [f"Design document: {reasons.pop()}."], 40.0
     if not lost:
         return [], 0.0
-    parts = [f"{q} ({row[q]['score']}/2): {row[q].get('reason', '').rstrip('.')}" for q in lost[:max_reasons]]
-    rest = lost[max_reasons:]
-    if parts:
-        line = "Design document: " + "; ".join(parts) + (f"; also {', '.join(rest)}" if rest else "") + "."
-    else:
-        line = "Design document: marks lost on " + ", ".join(f"{q} ({row[q]['score']}/2)" for q in rest) + "."
-    return [line], sum(2 - row[q]["score"] for q in lost) / 30 * 40
+
+    def sentence(q):
+        r = row[q]
+        if r.get("source") == "auto":
+            return "You did not answer this question."
+        return plain.get((q, r["score"], r.get("reason", "").strip())) or (r.get("reason", "").rstrip(".") + ".")
+
+    doc_lost = sum(2 - row[q]["score"] for q in lost) / 30 * 40
+    if len(lost) <= max_each:
+        return [f"- Design document, {q} ({row[q]['score']}/2): {sentence(q)}" for q in lost], doc_lost
+    worst = min(lost, key=lambda q: row[q]["score"])
+    return [f"- Design document: your answers to {_and(lost)} were incomplete. The biggest gap was in {worst}. "
+            f"{sentence(worst)}"], doc_lost
 
 
 def _penalty_line(pct: float, on: str) -> str:
-    part = {"code": "the code part", "doc": "the design-document part"}.get(on, "the code and design-document parts")
-    what = {"code": "your code is substantially identical to another submission",
-            "doc": "your design document is substantially identical to another submission"}.get(
-        on, "your code and design document are substantially identical to another submission")
-    return f"A {pct:g}% academic-integrity penalty was applied to {part} because {what}."
+    part = {"code": "the code part of this lab", "doc": "the design document part of this lab"}.get(
+        on, "the code and design document parts of this lab")
+    what = {"code": "your code is substantially the same as another submission",
+            "doc": "your design document is substantially the same as another submission"}.get(
+        on, "your code and design document are substantially the same as another submission")
+    return f"- A {pct:g}% academic integrity penalty was applied to {part}, because {what}."
 
 
 def feedback(sid: str, res: dict, marks: dict, val: dict, pct_of_90: float,
-             penalty: tuple[float, str] | None) -> list[str]:
-    ladder = ((True, 5, 3, 3), (True, 3, 3, 2), (False, 3, 3, 2), (False, 2, 3, 1), (False, 1, 2, 1),
-              (False, 0, 2, 1), (False, 0, 2, 0))
-    for detail, max_reasons, max_areas, causes in ladder:
-        code, code_areas = _code_lines(sid, res, val, detail, max_areas, causes)
-        doc, doc_lost = _doc_lines(sid, marks, max_reasons)
+             penalty: tuple[float, str] | None, plain: dict | None = None) -> list[str]:
+    plain = plain or {}
+    ladder = ((3, 3, 3), (3, 2, 3), (2, 3, 2), (3, 1, 2), (2, 1, 1), (2, 0, 1))
+    for max_each, max_areas, causes in ladder:
+        code, _ = _code_lines(sid, res, val, max_areas, causes)
+        doc, _ = _doc_lines(sid, marks, plain, max_each)
         paras = code + doc
         if penalty:
             paras.append(_penalty_line(*penalty))
-        if "build" in code_areas:
-            remark = _pick("build", sid)
-        else:
-            worst = max(code_areas, key=code_areas.get) if code_areas else None
-            area = "the design document" if doc_lost > sum(code_areas.values()) else (
-                AREAS[worst]["label"] if worst in AREAS else "the failing tests")
-            if pct_of_90 >= 90:
-                remark = _pick("top_clean", sid) + " " + _pick("stretch", sid) if not (code or doc) else \
-                    _pick("top", sid, area=area)
-            elif pct_of_90 >= 75:
-                remark = _pick("good", sid, area=area)
-            elif pct_of_90 >= 50:
-                remark = _pick("fair", sid, area=area)
-            else:
-                remark = _pick("low", sid, area=area)
-        paras.append(remark)
+        if not paras:
+            paras = [_pick(FULL_MARKS, sid, "full"), _pick(STRETCH, sid, "stretch")]
         if sum(len(p.split()) for p in paras) <= MAX_WORDS:
             break
     return paras
@@ -273,6 +278,7 @@ def build_sheet(sids: list[str]) -> dict[str, dict]:
     marks = load_json(RESULTS / "marking" / "marks.json", {}) or {}
     exact = load_json(RESULTS / "plagiarism" / "exact_copies.json", []) or []
     val = _test_value()
+    plain = _plain_reasons()
     rows = {}
     for sid in sids:
         meta = load_meta(sid)
@@ -294,7 +300,7 @@ def build_sheet(sids: list[str]) -> dict[str, dict]:
         if meta.get("group") and man["penalty_pct"] == "":
             held.append(f"copy group {meta['group']}: penalty not decided (enter 0 for none)")
         final = round(c_eff + d_eff + (shots or 0), 2)
-        paras = feedback(sid, res, marks, val, (code50 + doc40) / 90 * 100, (pct, on) if pct else None)
+        paras = feedback(sid, res, marks, val, (code50 + doc40) / 90 * 100, (pct, on) if pct else None, plain)
         rows[sid] = {
             "student_id": sid, "name": meta.get("name", ""), "moodle_id": meta.get("moodle_id", ""),
             "group": meta.get("group", ""), "code_50": code50, "doc_40": doc40, **man,
@@ -356,7 +362,20 @@ function g(on){{for(const c of document.querySelectorAll('.card'))c.hidden=on&&!
 
 
 def _html(paras: list[str]) -> str:
-    return "".join(f"<p>{html.escape(p)}</p>" for p in paras if p)
+    """Bullets ("- ...") become one <ul>; `code` becomes <code>."""
+    def fmt(t):
+        return re.sub(r"`([^`]+)`", r"<code>\1</code>", html.escape(t))
+    out, items = [], []
+    for p in paras + [""]:
+        if p.startswith("- "):
+            items.append(f"<li>{fmt(p[2:])}</li>")
+            continue
+        if items:
+            out.append("<ul>" + "".join(items) + "</ul>")
+            items = []
+        if p:
+            out.append(f"<p>{fmt(p)}</p>")
+    return "".join(out)
 
 
 def upload(sids: list[str], worksheet: Path) -> None:
