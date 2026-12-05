@@ -41,6 +41,8 @@ QUESTIONS = {
 }
 QIDS = list(QUESTIONS)
 MARKER_RE = re.compile(r"(?m)^[\s>#*\-_|`]*\(?\b(A[1-4]|B1[01]|B[1-9])\b\)?\s*[:.)\-]")
+# Headings that carry the question id, e.g. "---- DATA STRUCTURES (A1) ----".
+HEADING_MARKER_RE = re.compile(r"(?m)^[ \t]*-{2,}[^\n]*?\((A[1-4]|B1[01]|B[1-9])\)[^\n]*?-{2,}[ \t]*$")
 SECTION_RE = re.compile(r"(?m)^[ \t]*[-=]*[ \t]*(SURVEY QUESTIONS|SYSTEM CALLS|ARGUMENT PASSING)[ \t]*[-=]*[ \t]*$")
 SUBSECTION_RE = re.compile(r"(?m)^[ \t]*-{2,}[ \t]*(DATA STRUCTURES|ALGORITHMS|SYNCHRONIZATION|RATIONALE)[ \t]*-{2,}[ \t]*$")
 DOC_EXT = (".md", ".txt", ".pdf", ".docx", ".tmpl", "")
@@ -105,7 +107,7 @@ def find_doc(sid: str, baseline: set[str]) -> tuple[Path | None, str, list[str]]
         text = _to_text(p)
         # Prefer the document with the most real answers: an untouched template copy next to
         # the student's filled-in doc must not win.
-        answered = sum(1 for a in parse_answers(text).values() if not _is_empty(a))
+        answered = sum(1 for a in parse_answers(text, strict=True).values() if not _is_empty(a))
         cands.append((_score_doc(text, p.name) + 2 * answered, p, text))
     cands.sort(key=lambda c: c[0], reverse=True)
     others = [str(c[1].relative_to(root)) for c in cands[1:6]]
@@ -124,14 +126,17 @@ def _strip_question(chunk: str) -> str:
     return "\n".join(lines).strip()
 
 
-def parse_answers(text: str) -> dict[str, str]:
+def parse_answers(text: str, strict: bool = False) -> dict[str, str]:
+    """strict: drop the rest of a ">> A1: ..." line (template question text), used only to count real answers."""
     answers: dict[str, str] = {}
-    ms = list(MARKER_RE.finditer(text))
+    ms = sorted([*MARKER_RE.finditer(text), *HEADING_MARKER_RE.finditer(text)], key=lambda m: m.start())
     # A question id may appear twice (question line + "A1:" answer line): concatenate.
     for i, m in enumerate(ms):
         end = ms[i + 1].start() if i + 1 < len(ms) else len(text)
         qid = m.group(1)
         chunk = text[m.end():end]
+        if strict and ">" in m.group(0):
+            chunk = chunk.split("\n", 1)[1] if "\n" in chunk else ""
         # Only a template heading on its own line (upper case) ends an answer; prose such as
         # "System calls are fraught..." or "Argument passing is implemented..." must not.
         cut = SECTION_RE.search(chunk)
