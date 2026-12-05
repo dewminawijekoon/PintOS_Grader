@@ -41,6 +41,8 @@ QUESTIONS = {
 }
 QIDS = list(QUESTIONS)
 MARKER_RE = re.compile(r"(?m)^[\s>#*\-_|`]*\(?\b(A[1-4]|B1[01]|B[1-9])\b\)?\s*[:.)\-]")
+SECTION_RE = re.compile(r"(?m)^[ \t]*[-=]*[ \t]*(SURVEY QUESTIONS|SYSTEM CALLS|ARGUMENT PASSING)[ \t]*[-=]*[ \t]*$")
+SUBSECTION_RE = re.compile(r"(?m)^[ \t]*-{2,}[ \t]*(DATA STRUCTURES|ALGORITHMS|SYNCHRONIZATION|RATIONALE)[ \t]*-{2,}[ \t]*$")
 DOC_EXT = (".md", ".txt", ".pdf", ".docx", ".tmpl", "")
 IDENT_RE = re.compile(r"`([A-Za-z_]\w{2,})`|\b([a-z]+_[a-z_0-9]+)\b|\bstruct\s+(\w+)")
 COMMON_WORDS = {"strtok_r", "tid_t", "pid_t", "off_t", "pagedir_get_page", "is_user_vaddr", "file_deny_write"}
@@ -101,7 +103,10 @@ def find_doc(sid: str, baseline: set[str]) -> tuple[Path | None, str, list[str]]
         if file_hash(p) in baseline:
             continue
         text = _to_text(p)
-        cands.append((_score_doc(text, p.name), p, text))
+        # Prefer the document with the most real answers: an untouched template copy next to
+        # the student's filled-in doc must not win.
+        answered = sum(1 for a in parse_answers(text).values() if not _is_empty(a))
+        cands.append((_score_doc(text, p.name) + 2 * answered, p, text))
     cands.sort(key=lambda c: c[0], reverse=True)
     others = [str(c[1].relative_to(root)) for c in cands[1:6]]
     if not cands or cands[0][0] < 3:
@@ -127,12 +132,35 @@ def parse_answers(text: str) -> dict[str, str]:
         end = ms[i + 1].start() if i + 1 < len(ms) else len(text)
         qid = m.group(1)
         chunk = text[m.end():end]
-        cut = re.search(r"(?mi)^\s*[\-=]*\s*(SURVEY QUESTIONS|SYSTEM CALLS|ARGUMENT PASSING)\b", chunk)
+        # Only a template heading on its own line (upper case) ends an answer; prose such as
+        # "System calls are fraught..." or "Argument passing is implemented..." must not.
+        cut = SECTION_RE.search(chunk)
         if cut:
             chunk = chunk[: cut.start()]
         body = _strip_question(chunk)
         answers[qid] = (answers.get(qid, "") + "\n" + body).strip()
+    _section_fallback(text, answers)
     return answers
+
+
+# Template sections whose answers some students wrote without the "A1:"/"B1:" labels.
+SECTION_QUESTIONS = {("ARGUMENT PASSING", "DATA STRUCTURES"): ["A1"], ("ARGUMENT PASSING", "ALGORITHMS"): ["A2"],
+                     ("SYSTEM CALLS", "DATA STRUCTURES"): ["B1", "B2"], ("SYSTEM CALLS", "ALGORITHMS"): ["B3"]}
+
+
+def _section_fallback(text: str, answers: dict[str, str]) -> None:
+    """Fill still-empty answers from unlabelled template sections (text before the first labelled question)."""
+    secs = list(SECTION_RE.finditer(text))
+    for i, sec in enumerate(secs):
+        body = text[sec.end(): secs[i + 1].start() if i + 1 < len(secs) else len(text)]
+        subs = list(SUBSECTION_RE.finditer(body))
+        for j, sub in enumerate(subs):
+            chunk = body[sub.end(): subs[j + 1].start() if j + 1 < len(subs) else len(body)]
+            mk = MARKER_RE.search(chunk)
+            pre = _strip_question(chunk[: mk.start()] if mk else chunk)
+            for q in SECTION_QUESTIONS.get((sec.group(1), sub.group(1)), []):
+                if _is_empty(answers.get(q, "")) and not _is_empty(pre):
+                    answers[q] = pre
 
 
 def _is_empty(ans: str) -> bool:
