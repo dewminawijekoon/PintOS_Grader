@@ -183,9 +183,10 @@ def _code_lines(sid: str, res: dict, val: dict[str, float], max_areas: int = 3,
                 if len(failed) == 1:
                     parts.append(f"{names} {_failure(sid, failed[0], runs)}.")
                 else:
-                    parts.append(f"{names} failed. For example, {short(failed[0])} {_failure(sid, failed[0], runs)}.")
+                    parts.append(f"{names} failed. {short(failed[0])} {_failure(sid, failed[0], runs)}.")
             else:
-                parts.append(f"{_n(len(failed)).capitalize()} {AREAS[a]['label']} tests failed. For example, "
+                listed = f" ({', '.join(short(t) for t in failed)})" if len(failed) <= 8 else ""
+                parts.append(f"{_n(len(failed)).capitalize()} {AREAS[a]['label']} tests failed{listed}. "
                              f"{short(failed[0])} {_failure(sid, failed[0], runs)}.")
         for t in flaky[:2]:
             parts.append(f"{short(t)} passed in only {_n(passes[t])} of {_n(runs)} runs, which points to a race "
