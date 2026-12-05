@@ -222,7 +222,7 @@ def _doc_lines(sid: str, marks: dict, plain: dict, max_each: int) -> tuple[list[
         r = row[q]
         s = "" if r.get("source") == "auto" else \
             plain.get((q, 0, r.get("reason", "").strip())) or (r.get("reason", "").rstrip(".") + ".")
-        return "Not answered." if not s or s.lower().startswith("you did not answer") else s
+        return "Not answered." if not s or s.lower().startswith(("you did not answer", "you did not address")) else s
 
     # One line per distinct reason; questions with the same reason share the line.
     by_reason: dict[str, list[str]] = {}
