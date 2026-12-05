@@ -189,26 +189,37 @@ def export(sids: list[str]) -> None:
         print(f"  {q:9s} {len(fs)} file(s) {words:7d} words")
 
 
-def remark_export(pairs: list[tuple[str, str]]) -> None:
+def remark_export(pairs: list[tuple[str, str]], asked: dict[tuple[str, str], str] | None = None,
+                  append: bool = False) -> None:
     """Write one batch of (sid, question) answers to re-mark (e.g. after the doc parser improved).
+    asked: the question the student's template actually asked, when it differs from ours; such answers
+    are marked against that question. append: keep earlier re-mark items and number on from them.
     Results go to out/REMARK.tsv and sit above the first marking, below TA overrides."""
     sids = load_json(MAP)["sids"]
     names = _name_tokens(sids)
-    items, blocks = {}, []
-    for i, (sid, q) in enumerate(sorted(pairs), 1):
+    asked = asked or {}
+    items = (load_json(REMARK, {}) or {}) if append else {}
+    start = len(items)
+    blocks = []
+    for i, (sid, q) in enumerate(sorted(pairs), start + 1):
         rid = f"R{i:02d}"
         text = _scrub((_doc(sid).get("answers") or {}).get(q, "").strip(), names)
-        items[rid] = {"sid": sid, "q": q, "text": text}
-        blocks.append(f"=== {rid} (question {q}) ===\n{_wrap(text) or '(no answer)'}")
+        items[rid] = {"sid": sid, "q": q, "text": text, **({"asked": asked[(sid, q)]} if (sid, q) in asked else {})}
+        head = (f"=== {rid} (question {q}, as asked in this student's template: {asked[(sid, q)]}) ==="
+                if (sid, q) in asked else f"=== {rid} (question {q}) ===")
+        blocks.append(f"{head}\n{_wrap(text) or '(no answer)'}")
     save_json(REMARK, items)
-    header = (f"{SCALE}\n\nEach item names its question; the rubric for every question is in RUBRIC.txt.\n\n"
-              "Output: write one line per item to results/marking/out/REMARK.tsv, tab-separated, no header:\n"
+    name = "REMARK.txt" if not start else f"REMARK_from{start + 1}.txt"
+    header = (f"{SCALE}\n\nEach item names its question; the rubric for every question is in RUBRIC.txt. "
+              "An item that quotes the question as asked in the student's template is marked against that "
+              "question, with the same scale and standard.\n\n"
+              "Output: write one line per item, tab-separated, no header:\n"
               "  <item id>\\t<score 0|1|2>\\t<reason>\n"
               "The reason is shown to the student as feedback: one plain sentence addressed to the student "
               "(\"Your answer ...\"), at most 25 words, naming the key point met or missed. No semicolons, "
               "no praise words.")
-    (BATCHES / "REMARK.txt").write_text(header + "\n\n" + "\n\n".join(blocks) + "\n")
-    print(f"remark export: {len(items)} answers -> {BATCHES / 'REMARK.txt'}")
+    (BATCHES / name).write_text(header + "\n\n" + "\n\n".join(blocks) + "\n")
+    print(f"remark export: {len(items) - start} answers -> {BATCHES / name}")
 
 
 def _read_tsv(p: Path, ncols: int) -> list[list[str]]:
