@@ -132,6 +132,10 @@ FULL_MARKS = [
     "Good work. All the tests pass and the design document covers every question.",
     "Good work. Every test passes and the design document answers all the questions.",
 ]
+CODE_FULL = [
+    "Good work. All the tests pass.",
+    "Good work. Every test passes.",
+]
 STRETCH = [
     "If you want to take it further, try validating user memory through the page fault handler instead of "
     "checking each pointer with `pagedir_get_page()`. It is faster, and the same idea comes back in the "
@@ -225,10 +229,8 @@ def _doc_lines(sid: str, marks: dict, plain: dict, max_each: int) -> tuple[list[
     if not lost:
         return [], 0.0
 
-    # Design-doc losses are listed by question only, without the marker's reasons (TA decision).
-    doc_lost = sum(2 - row[q]["score"] for q in lost) / 30 * 40
-    noun = "question" if len(lost) == 1 else "questions"
-    return [f"- Design document: marks were lost on {noun} {_and(lost)}."], doc_lost
+    # Partial design-doc losses are not explained in the feedback (TA decision).
+    return [], sum(2 - row[q]["score"] for q in lost) / 30 * 40
 
 
 def _penalty_line(pct: float, on: str) -> str:
@@ -256,7 +258,8 @@ def feedback(sid: str, res: dict, marks: dict, val: dict, pct_of_90: float,
         if penalty:
             paras.append(_penalty_line(*penalty))
         if not paras:
-            paras = [_pick(FULL_MARKS, sid, "full"), _pick(STRETCH, sid, "stretch")]
+            doc_full = all(marks.get(sid, {}).get(q, {}).get("score") == 2 for q in QIDS)
+            paras = [_pick(FULL_MARKS if doc_full else CODE_FULL, sid, "full"), _pick(STRETCH, sid, "stretch")]
         if sum(len(p.split()) for p in paras) <= MAX_WORDS:
             break
     return paras
