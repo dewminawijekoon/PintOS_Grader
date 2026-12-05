@@ -14,7 +14,7 @@ import stat
 from pathlib import Path
 
 from grader.common import (ROOT, WORK, add_flag, base_src, canonical_src, file_hash, force_rmtree, is_text,
-                           iter_files, load_meta, save_json, student_dir)
+                           iter_files, load_json, load_meta, save_json, student_dir)
 
 HARNESS_DIRS = ("tests", "utils")
 HARNESS_FILES = ("Make.config", "Makefile", "Makefile.build", "Makefile.kernel", "Makefile.userprog",
@@ -122,6 +122,26 @@ def _modified_vs_baseline(student_tree: Path, variant: str) -> tuple[list[str], 
     return harness, graded_tests
 
 
+FIXES = ROOT / "results" / "fixes"
+
+
+def apply_fix(sid: str, dest: Path) -> dict | None:
+    """A build fix made by the grader (e.g. a file the student forgot to ship): results/fixes/<sid>/
+    holds fix.json {"note": ...} and files/<path under src> copied over the student's tree."""
+    d = FIXES / sid
+    info = load_json(d / "fix.json")
+    if not info:
+        return None
+    files = []
+    for p in sorted((d / "files").rglob("*")):
+        if p.is_file():
+            rel = p.relative_to(d / "files")
+            (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(p, dest / rel)
+            files.append(str(rel))
+    return {**info, "files": files}
+
+
 def normalize(sid: str) -> dict:
     meta = load_meta(sid)
     if not meta.get("tree"):
@@ -135,6 +155,7 @@ def normalize(sid: str) -> dict:
     if meta.get("tree_status") == "partial_overlay":
         _copy_tree(base_src(variant), dest)  # fill in everything the student did not ship
     _copy_tree(tree, dest)
+    fix = apply_fix(sid, dest)
     crlf = _crlf_to_lf(dest)
 
     harness_mod, tests_mod = _modified_vs_baseline(tree, variant)
@@ -163,6 +184,7 @@ def normalize(sid: str) -> dict:
     (dest / "tests" / "make-grade").chmod(0o755)
     shutdown_patched = _patch_shutdown(dest)
 
+    meta["grader_fix"] = fix
     meta.update(crlf_files_fixed=crlf, harness_modified=harness_mod, tests_modified=tests_mod,
                 merged_sources=added, shutdown_patched=shutdown_patched, normalized=True)
     if crlf:
