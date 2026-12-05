@@ -30,7 +30,7 @@ MOODLE = RESULTS / "moodle"
 SHEET = MOODLE / "marks_sheet.csv"
 MANUAL = ["screenshots_10", "penalty_pct", "penalty_on", "penalty_reason"]
 COLS = ["student_id", "name", "moodle_id", "group", "code_50", "doc_40", "screenshots_10", "suggested_penalty",
-        "suggested_on", "penalty_pct", "penalty_on", "penalty_reason", "build_fix", "final_100", "status", "feedback"]
+        "suggested_on", "penalty_pct", "penalty_on", "penalty_reason", "build_fix", "code_after_penalty", "doc_after_penalty", "final_100", "status", "feedback"]
 CORE_FILES = ("userprog/process.c", "userprog/syscall.c")
 MAX_WORDS = 140
 
@@ -307,6 +307,7 @@ def build_sheet(sids: list[str]) -> dict[str, dict]:
             "student_id": sid, "name": meta.get("name", ""), "moodle_id": meta.get("moodle_id", ""),
             "group": meta.get("group", ""), "code_50": code50, "doc_40": doc40, **man,
             "build_fix": f"{fix['penalty_pct']:g}% on code: {fix['note']}" if fix else "",
+            "code_after_penalty": round(c_eff, 2), "doc_after_penalty": round(d_eff, 2),
             "suggested_penalty": sp or "", "suggested_on": son, "penalty_on": man["penalty_on"] or (son if pct else ""),
             "final_100": final if shots is not None else "", "status": "ready" if not held else "held: " + "; ".join(held),
             "feedback": "\n".join(paras),
@@ -332,14 +333,19 @@ def write_preview(rows: dict[str, dict]) -> Path:
         cls = "ready" if st == "ready" else "held"
         pen = (f"penalty {r['penalty_pct']}% on {r['penalty_on'] or 'all'}" if r["penalty_pct"] else
                f"suggested penalty {r['suggested_penalty']}% on {r['suggested_on']}" if r["suggested_penalty"] else "")
-        fin = r["final_100"] if r["final_100"] != "" else f"{float(r['code_50']) + float(r['doc_40']):.2f} + screenshots"
+        if r["build_fix"]:
+            pen = (pen + " · " if pen else "") + "build fix " + r["build_fix"].split(":")[0]
+        ca, da = float(r["code_after_penalty"]), float(r["doc_after_penalty"])
+        fin = r["final_100"] if r["final_100"] != "" else f"{ca + da:.2f} + screenshots"
+        code_s = f"{r['code_50']}/50" + (f" → <b>{ca:g}</b>" if ca != float(r["code_50"]) else "")
+        doc_s = f"{r['doc_40']}/40" + (f" → <b>{da:g}</b>" if da != float(r["doc_40"]) else "")
         grp = f" <span class='g'>{r['group']}</span>" if r["group"] else ""
         text = " ".join(f"{r['name']} {sid} {r['group']} {st} {r['feedback']}".split()).lower()
         cards.append(
             f"<div class='card {cls}' data-t='{html.escape(text)}'>"
             f"<div class='h'><b>{sid}</b> {html.escape(r['name'])}"
             f"{grp}"
-            f"<span class='m'>code {r['code_50']}/50 · doc {r['doc_40']}/40 · screenshots "
+            f"<span class='m'>code {code_s} · doc {doc_s} · screenshots "
             f"{r['screenshots_10'] or '–'}/10 · <b>final {fin}</b></span></div>"
             f"<div class='st'>{html.escape(st)}{' · ' + html.escape(pen) if pen else ''}</div>"
             f"<div class='fb'>{_html(r['feedback'].split(chr(10)))}</div>"
