@@ -225,18 +225,10 @@ def _doc_lines(sid: str, marks: dict, plain: dict, max_each: int) -> tuple[list[
     if not lost:
         return [], 0.0
 
-    def sentence(q):
-        r = row[q]
-        if r.get("source") == "auto":
-            return "You did not answer this question."
-        return plain.get((q, r["score"], r.get("reason", "").strip())) or (r.get("reason", "").rstrip(".") + ".")
-
+    # Design-doc losses are listed by question only, without the marker's reasons (TA decision).
     doc_lost = sum(2 - row[q]["score"] for q in lost) / 30 * 40
-    if len(lost) <= max_each:
-        return [f"- Design document, {q} ({row[q]['score']}/2): {sentence(q)}" for q in lost], doc_lost
-    worst = min(lost, key=lambda q: row[q]["score"])
-    return [f"- Design document: your answers to {_and(lost)} were incomplete. The biggest gap was in {worst}. "
-            f"{sentence(worst)}"], doc_lost
+    noun = "question" if len(lost) == 1 else "questions"
+    return [f"- Design document: marks were lost on {noun} {_and(lost)}."], doc_lost
 
 
 def _penalty_line(pct: float, on: str) -> str:
