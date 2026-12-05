@@ -229,8 +229,25 @@ def _doc_lines(sid: str, marks: dict, plain: dict, max_each: int) -> tuple[list[
     if not lost:
         return [], 0.0
 
-    # Partial design-doc losses are not explained in the feedback (TA decision).
-    return [], sum(2 - row[q]["score"] for q in lost) / 30 * 40
+    # Only questions scored 0 get feedback; partial (1/2) losses are not mentioned (TA decision).
+    doc_lost = sum(2 - row[q]["score"] for q in lost) / 30 * 40
+    zeros = [q for q in lost if row[q]["score"] == 0]
+    if not zeros:
+        return [], doc_lost
+
+    def sentence(q):
+        r = row[q]
+        if r.get("source") == "auto":
+            return "You did not answer this question."
+        return plain.get((q, 0, r.get("reason", "").strip())) or (r.get("reason", "").rstrip(".") + ".")
+
+    if len(zeros) <= max_each:
+        return [f"- Design document, {q} (0/2): {sentence(q)}" for q in zeros], doc_lost
+    unanswered = [q for q in zeros if row[q].get("source") == "auto"]
+    if len(unanswered) == len(zeros):
+        return [f"- Design document: you did not answer {_and(zeros)}."], doc_lost
+    return [f"- Design document: your answers to {_and(zeros)} received no marks. For example, {zeros[0]}: "
+            f"{sentence(zeros[0])}"], doc_lost
 
 
 def _penalty_line(pct: float, on: str) -> str:
