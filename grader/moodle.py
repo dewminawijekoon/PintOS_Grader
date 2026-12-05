@@ -151,7 +151,8 @@ def _pick(key: str, sid: str, **kw) -> str:
     return opts[i].format(**kw)
 
 
-def _code_lines(sid: str, res: dict, val: dict[str, float], detail: bool) -> tuple[list[str], dict[str, float]]:
+def _code_lines(sid: str, res: dict, val: dict[str, float], detail: bool,
+                max_areas: int = 3, causes: int = 3) -> tuple[list[str], dict[str, float]]:
     status = res.get("status")
     if status == "NO_CODE":
         return ["No Pintos source code was found in the submission, so no tests could run."], {"code": 50}
@@ -186,15 +187,18 @@ def _code_lines(sid: str, res: dict, val: dict[str, float], detail: bool) -> tup
             lines.append(line)
     else:
         areas = sorted(by_area, key=lambda a: -by_area[a])
-        for a in areas[:3]:
+        for i, a in enumerate(areas[:max_areas]):
             ts = [t for t in lost if AREA_OF.get(short(t), "files") == a]
             ex = max(ts, key=lambda t: lost[t])
             flaky = sum(1 for t in ts if passes.get(t, 0))
             fl = f" ({flaky} only some runs)" if flaky else ""
-            lines.append(f"{len(ts)} {AREAS[a]['label']} test{'s' if len(ts) > 1 else ''} failed{fl}, "
-                         f"e.g. {short(ex)}: {_failure(sid, ex, runs)}. Likely cause: {AREAS[a]['cause']}")
-        if len(areas) > 3:
-            lines.append("Also lost marks in: " + ", ".join(AREAS[a]["label"] for a in areas[3:]) + ".")
+            line = (f"{len(ts)} {AREAS[a]['label']} test{'s' if len(ts) > 1 else ''} failed{fl}, "
+                    f"e.g. {short(ex)}: {_failure(sid, ex, runs)}.")
+            if i < causes:
+                line += f" Likely cause: {AREAS[a]['cause']}"
+            lines.append(line)
+        if len(areas) > max_areas:
+            lines.append("Also lost marks in: " + ", ".join(AREAS[a]["label"] for a in areas[max_areas:]) + ".")
     return lines, dict(by_area)
 
 
@@ -210,7 +214,10 @@ def _doc_lines(sid: str, marks: dict, max_reasons: int) -> tuple[list[str], floa
         return [], 0.0
     parts = [f"{q} ({row[q]['score']}/2): {row[q].get('reason', '').rstrip('.')}" for q in lost[:max_reasons]]
     rest = lost[max_reasons:]
-    line = "Design document: " + "; ".join(parts) + (f"; also {', '.join(rest)}" if rest else "") + "."
+    if parts:
+        line = "Design document: " + "; ".join(parts) + (f"; also {', '.join(rest)}" if rest else "") + "."
+    else:
+        line = "Design document: marks lost on " + ", ".join(f"{q} ({row[q]['score']}/2)" for q in rest) + "."
     return [line], sum(2 - row[q]["score"] for q in lost) / 30 * 40
 
 
@@ -224,8 +231,10 @@ def _penalty_line(pct: float, on: str) -> str:
 
 def feedback(sid: str, res: dict, marks: dict, val: dict, pct_of_90: float,
              penalty: tuple[float, str] | None) -> list[str]:
-    for detail, max_reasons in ((True, 5), (True, 3), (False, 3), (False, 1), (False, 0)):
-        code, code_areas = _code_lines(sid, res, val, detail)
+    ladder = ((True, 5, 3, 3), (True, 3, 3, 2), (False, 3, 3, 2), (False, 2, 3, 1), (False, 1, 2, 1),
+              (False, 0, 2, 1), (False, 0, 2, 0))
+    for detail, max_reasons, max_areas, causes in ladder:
+        code, code_areas = _code_lines(sid, res, val, detail, max_areas, causes)
         doc, doc_lost = _doc_lines(sid, marks, max_reasons)
         paras = code + doc
         if penalty:
@@ -234,7 +243,7 @@ def feedback(sid: str, res: dict, marks: dict, val: dict, pct_of_90: float,
             remark = _pick("build", sid)
         else:
             worst = max(code_areas, key=code_areas.get) if code_areas else None
-            area = "the design document" if (doc_lost > (code_areas.get(worst, 0) if worst else 0)) else (
+            area = "the design document" if doc_lost > sum(code_areas.values()) else (
                 AREAS[worst]["label"] if worst in AREAS else "the failing tests")
             if pct_of_90 >= 90:
                 remark = _pick("top_clean", sid) + " " + _pick("stretch", sid) if not (code or doc) else \
