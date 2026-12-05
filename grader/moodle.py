@@ -220,17 +220,15 @@ def _doc_lines(sid: str, marks: dict, plain: dict, max_each: int) -> tuple[list[
 
     def sentence(q):
         r = row[q]
-        if r.get("source") == "auto":
-            return "You did not answer this question."
-        return plain.get((q, 0, r.get("reason", "").strip())) or (r.get("reason", "").rstrip(".") + ".")
+        s = "" if r.get("source") == "auto" else \
+            plain.get((q, 0, r.get("reason", "").strip())) or (r.get("reason", "").rstrip(".") + ".")
+        return "Not answered." if not s or s.lower().startswith("you did not answer") else s
 
-    if len(zeros) <= max_each:
-        return [f"- Design document, {q} (0/2): {sentence(q)}" for q in zeros], doc_lost
-    unanswered = [q for q in zeros if row[q].get("source") == "auto"]
-    if len(unanswered) == len(zeros):
-        return [f"- Design document: you did not answer {_and(zeros)}."], doc_lost
-    return [f"- Design document: your answers to {_and(zeros)} received no marks. For example, {zeros[0]}: "
-            f"{sentence(zeros[0])}"], doc_lost
+    # One line per distinct reason; questions with the same reason share the line.
+    by_reason: dict[str, list[str]] = {}
+    for q in zeros:
+        by_reason.setdefault(sentence(q), []).append(q)
+    return [f"- Design document, {_and(qs)} (0/2): {s}" for s, qs in by_reason.items()], doc_lost
 
 
 def _penalty_line(pct: float, on: str) -> str:
