@@ -8,6 +8,8 @@ work/
 *.tar.bz2
 *.rar
 overrides.json
+# Moodle grading worksheets (names, emails)
+Grades-*.csv
 # Internal planning notes with per-student findings
 PLAN.md
 

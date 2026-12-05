@@ -109,6 +109,16 @@ def cmd_marking(a):
         marking.page()
 
 
+def cmd_moodle(a):
+    from grader import moodle
+    if a.action == "sheet":
+        moodle.build_sheet(_sids(a))
+    else:
+        if not a.worksheet:
+            raise SystemExit("--worksheet <Grades-....csv downloaded from Moodle> is required")
+        moodle.upload(_sids(a), Path(a.worksheet))
+
+
 def cmd_groups(a):
     from grader import groups
     groups.run(_sids(a), threshold=a.threshold)
@@ -181,6 +191,10 @@ def main():
     s.add_argument("action", choices=["export", "import", "stats", "page"])
     s.add_argument("--overrides", help="CSV exported from the override page (with import)")
     s.set_defaults(fn=cmd_marking)
+    s = sub.add_parser("moodle", help="final marks sheet, feedback and Moodle grading-worksheet upload")
+    s.add_argument("action", choices=["sheet", "upload"])
+    s.add_argument("--worksheet", help="grading worksheet CSV downloaded from Moodle (for upload)")
+    s.set_defaults(fn=cmd_moodle)
     s = sub.add_parser("groups", help="cluster students sharing code or design-doc text")
     s.add_argument("--threshold", type=float, default=0.6)
     s.set_defaults(fn=cmd_groups)
