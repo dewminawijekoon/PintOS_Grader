@@ -128,23 +128,6 @@ def _copy_evidence(sid: str, exact: list[dict]) -> tuple[int | None, str]:
     return pct, on
 
 
-FULL_MARKS = [
-    "Good work. All the tests pass and the design document covers every question.",
-    "Good work. Every test passes and the design document answers all the questions.",
-]
-CODE_FULL = [
-    "Good work. All the tests pass.",
-    "Good work. Every test passes.",
-]
-STRETCH = [
-    "If you want to take it further, try validating user memory through the page fault handler instead of "
-    "checking each pointer with `pagedir_get_page()`. It is faster, and the same idea comes back in the "
-    "virtual memory project.",
-    "If you want to take it further, think about how your fd table and child records would have to change "
-    "to support processes with more than one thread.",
-]
-
-
 def _pick(opts: list[str], sid: str, salt: str) -> str:
     return opts[int(hashlib.sha1((sid + salt).encode()).hexdigest(), 16) % len(opts)]
 
@@ -274,9 +257,7 @@ def feedback(sid: str, res: dict, marks: dict, val: dict, pct_of_90: float,
         paras = ([_fix_line(fix)] if fix else []) + code + doc
         if penalty:
             paras.append(_penalty_line(*penalty))
-        if not paras:
-            doc_full = all(marks.get(sid, {}).get(q, {}).get("score") == 2 for q in QIDS)
-            paras = [_pick(FULL_MARKS if doc_full else CODE_FULL, sid, "full"), _pick(STRETCH, sid, "stretch")]
+        # Nothing to explain (full code marks, no zero doc answers, no penalty): no feedback (TA decision).
         if sum(len(p.split()) for p in paras) <= MAX_WORDS:
             break
     return paras
